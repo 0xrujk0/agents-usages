@@ -8,6 +8,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <StreamString.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <time.h>
@@ -22,6 +23,7 @@
 #include "fonts/FontSmall.h"
 #include "icons.h"
 #include "ca_bundle.h"
+#include "http_body.h"
 #include "provisioning.h"
 #include "quotas.h"
 #include "timing.h"
@@ -29,7 +31,6 @@
 static const uint32_t PROVISION_WINDOW_MS = 15000;
 static const uint32_t STALE_AFTER_SECONDS = 25 * 60;
 static const size_t MAX_LINE = 8192;
-static const size_t MAX_BODY = 65536;
 static const char *TZ_BRATISLAVA = "CET-1CEST,M3.5.0,M10.5.0/3";
 
 struct Provider {
@@ -188,21 +189,15 @@ static int httpGet(const char *url, const std::vector<std::pair<const char *, St
   client.setTimeout(15);
   HTTPClient http;
   http.setTimeout(15000);
+  http.setReuse(false);  // allow a server to delimit an unknown-length response by closing
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);  // never replay credentials elsewhere
   const char *collect[] = {"Retry-After"};
   http.collectHeaders(collect, 1);
-  if (!http.begin(client, url)) return 0;
+  if (!http.begin(client, url)) { body.clear(); return 0; }
   for (const auto &h : headers) http.addHeader(h.first, h.second);
   int code = postBody ? http.POST(*postBody) : http.GET();
-  if (code > 0) {
-    retry.record(code, http.header("Retry-After").c_str(), time(nullptr));
-    if (code >= 200 && code < 300) {
-      if (http.getSize() > (int)MAX_BODY) code = -2;
-      else body = http.getString();
-    } else if (code >= 400 && http.getSize() <= 4096) {
-      body = http.getString();   // error text for the diag command
-    }
-  }
+  if (code > 0) retry.record(code, http.header("Retry-After").c_str(), time(nullptr));
+  code = http_body::read<StreamString>(http, code, body);
   http.end();
   return code;
 }

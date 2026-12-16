@@ -103,6 +103,8 @@ notes, verified/unverified behaviour and known quirks.
 - `firmware/src/main.cpp`: main firmware. `firmware/src/provisioning.h`: credential storage.
   `firmware/src/timing.h`: UTC conversion and retry intervals.
   `firmware/src/quotas.h`: validation of Codex and Claude usage responses.
+  `firmware/src/http_body.h`: limits decoded HTTP bodies to 64 KiB for successful
+  responses and 4 KiB for errors, including transfers without `Content-Length`.
   `firmware/src/fonts/`: generated fonts (DejaVu
   Sans with diacritics). `firmware/src/icons.h`: Claude and OpenAI logos (Simple Icons, CC0).
 - `firmware/scripts/ca_bundle.py`: builds the CA bundle (`firmware/generated/` is git-ignored).
@@ -116,7 +118,7 @@ After building the firmware, run these checks on macOS or Linux without a board.
 
 ```sh
 python3 tests/test_provision_usb.py
-for test in provisioning timing quotas; do
+for test in provisioning timing quotas http_body; do
   c++ -std=c++17 -I firmware/.pio/libdeps/lilygo-t5-s3/ArduinoJson/src \
     "tests/test_$test.cpp" -o "firmware/.pio/test-$test" || exit 1
   "firmware/.pio/test-$test" || exit 1
