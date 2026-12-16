@@ -1,19 +1,19 @@
 // Asks the LILYGO for its status over USB serial and prints a readable summary.
 // The device never reports tokens or Wi-Fi credentials. The USB port exists only while the
 // device is awake, so this waits for it (press RST to wake it immediately).
-//   DEVICE_PORT=/dev/cu.usbmodemXXXX npm run device:status
+//   DEVICE_PORT=<port> npm run device:status
 import {spawnSync, spawn} from 'node:child_process';
 import {existsSync, openSync, writeSync, closeSync} from 'node:fs';
+import {configurePort, requirePort} from './serial.mjs';
 
-const port = process.env.DEVICE_PORT;
-if (!port) { console.error('Set DEVICE_PORT=/dev/cu.usbmodemXXXX (the LILYGO port).'); process.exit(1); }
+const port = requirePort();
 console.log(`Waiting for ${port} (up to 11 min; press RST on the board to speed this up)...`);
 
 const deadline = Date.now() + 11 * 60 * 1000;
 let status = null;
 while (!status && Date.now() < deadline) {
   if (!existsSync(port)) { await new Promise(r => setTimeout(r, 200)); continue; }
-  spawnSync('stty', ['-f', port, '115200', 'raw', '-echo', '-hupcl']);
+  configurePort(port);
   const reader = spawn('cat', [port], {stdio: ['ignore', 'pipe', 'ignore']});
   let buffer = '';
   reader.stdout.on('data', d => { buffer += d; });

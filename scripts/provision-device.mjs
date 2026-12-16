@@ -9,7 +9,7 @@
 // Add --only=codex (or claude) to replace just one provider's login, e.g. after re-logging in.
 //   npm run provision:device            # tokens only (Wi-Fi kept on device)
 //   npm run provision:device -- --wifi  # also asks for Wi-Fi SSID/password
-//   DEVICE_PORT=/dev/cu.usbmodemXXXX npm run provision:device
+//   DEVICE_PORT=<port> npm run provision:device
 //   npm run provision:device -- --if-changed  # for launchd: send only when a token changed
 import {spawnSync, spawn} from 'node:child_process';
 import {readFileSync, writeFileSync, existsSync, readdirSync, openSync, writeSync, closeSync, mkdirSync} from 'node:fs';
@@ -18,15 +18,9 @@ import {homedir} from 'node:os';
 import {resolve, join} from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {createHash} from 'node:crypto';
+import {configurePort, findPort} from './serial.mjs';
 
 function fail(message) { console.error(message); process.exit(1); }
-
-function findPort() {
-  if (process.env.DEVICE_PORT) return process.env.DEVICE_PORT;
-  const ports = readdirSync('/dev').filter(n => /^cu\.usbmodem/.test(n)).map(n => '/dev/' + n);
-  if (ports.length !== 1) fail(`Expected exactly one /dev/cu.usbmodem* port, found ${ports.length}. Set DEVICE_PORT.`);
-  return ports[0];
-}
 
 function claudeToken() {
   const defaultDir = join(homedir(), '.claude');
@@ -119,7 +113,7 @@ const deadline = Date.now() + 11 * 60 * 1000;
 let ok = false;
 while (!ok && Date.now() < deadline) {
   if (!existsSync(port)) { await new Promise(r => setTimeout(r, 200)); continue; }
-  spawnSync('stty', ['-f', port, '115200', 'raw', '-echo', '-hupcl']);
+  configurePort(port);
   const reader = spawn('cat', [port], {stdio: ['ignore', 'pipe', 'ignore']});
   let reply = '';
   reader.stdout.on('data', d => { reply += d; });

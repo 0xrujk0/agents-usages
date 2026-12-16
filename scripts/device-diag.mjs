@@ -1,17 +1,17 @@
 // Asks the LILYGO what the Codex usage endpoint answers to its stored credentials (no secrets printed).
 // Sent ONCE per connection; takes ~30 s (Wi-Fi + request).
-//   DEVICE_PORT=/dev/cu.usbmodemXXXX npm run device:diag
+//   DEVICE_PORT=<port> npm run device:diag
 import {spawnSync, spawn} from 'node:child_process';
 import {existsSync, openSync, writeSync, closeSync} from 'node:fs';
+import {configurePort, requirePort} from './serial.mjs';
 
-const port = process.env.DEVICE_PORT;
-if (!port) { console.error('Set DEVICE_PORT=/dev/cu.usbmodemXXXX (the LILYGO port).'); process.exit(1); }
+const port = requirePort();
 console.log(`Waiting for ${port} (up to 11 min; press RST on the board to speed this up)...`);
 const deadline = Date.now() + 11 * 60 * 1000;
 let result = null;
 while (!result && Date.now() < deadline) {
   if (!existsSync(port)) { await new Promise(r => setTimeout(r, 200)); continue; }
-  spawnSync('stty', ['-f', port, '115200', 'raw', '-echo', '-hupcl']);
+  configurePort(port);
   const reader = spawn('cat', [port], {stdio: ['ignore', 'pipe', 'ignore']});
   let buffer = '';
   reader.stdout.on('data', d => { buffer += d; });

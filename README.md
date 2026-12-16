@@ -12,7 +12,17 @@ own OAuth tokens. No server and no always-on computer is needed.
 
 - LILYGO T5 4.7 S3 (hardware revision V2.4)
 - Node.js >= 22 and [PlatformIO](https://platformio.org/) (`pio`)
-- macOS for the provisioning scripts (they can read the Claude login from the Keychain)
+- Firmware build and flash: macOS, Linux and Windows (anything PlatformIO supports).
+- Provisioning and diagnostic scripts (`scripts/`): macOS (tested) and Linux (should work, untested;
+  needs `stty`, `cat` and access to the serial port, e.g. membership of the `dialout` group).
+  Windows is not supported by the scripts; use WSL with the board attached via `usbipd`.
+- Port names: `/dev/cu.usbmodemXXXX` on macOS, `/dev/ttyACM0` on Linux (`COM3` on Windows for flashing).
+  Without `DEVICE_PORT`, `provision:device` picks the only matching port; set it explicitly if
+  you have other USB serial devices (e.g. an audio interface).
+- `npm run firmware:build` / `firmware:flash` use POSIX shell syntax; on Windows run
+  `pio run -d firmware` and `pio run -d firmware -t upload --upload-port COM3` directly.
+- The Claude login is read from the macOS Keychain, or from `$CLAUDE_CONFIG_DIR/.credentials.json`
+  (the only source on Linux). `provision:install` (launchd) is macOS-only and optional.
 
 ## Setup
 
@@ -21,7 +31,7 @@ own OAuth tokens. No server and no always-on computer is needed.
 
    ```sh
    npm run firmware:build
-   npm run firmware:flash -- --upload-port /dev/cu.usbmodemXXXX
+   npm run firmware:flash -- --upload-port <port>
    ```
 
 2. Create a **separate** login for the board. The board rotates its refresh tokens itself, so
@@ -35,7 +45,7 @@ own OAuth tokens. No server and no always-on computer is needed.
 3. Send Wi-Fi settings and the logins to the board over USB:
 
    ```sh
-   DEVICE_PORT=/dev/cu.usbmodemXXXX npm run provision:device -- --separate --wifi
+   DEVICE_PORT=<port> npm run provision:device -- --separate --wifi
    ```
 
    Do not use these two logins anywhere else afterwards; your copy becomes invalid after the
@@ -50,7 +60,7 @@ owns a login:
 
 ```sh
 CLAUDE_CONFIG_DIR=~/.claude-lilygo claude      # then /login   (or: CODEX_HOME=~/.codex-lilygo codex login)
-DEVICE_PORT=/dev/cu.usbmodemXXXX npm run provision:device -- --separate --only=claude --force
+DEVICE_PORT=<port> npm run provision:device -- --separate --only=claude --force
 ```
 
 Use `--only=codex` for Codex.

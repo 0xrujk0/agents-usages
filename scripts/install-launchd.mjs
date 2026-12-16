@@ -18,7 +18,7 @@ if (process.argv.includes('--uninstall')) {
   process.exit(0);
 }
 const port = process.env.DEVICE_PORT;
-if (!port) { console.error('Set DEVICE_PORT=/dev/cu.usbmodemXXXX (the LILYGO port).'); process.exit(1); }
+if (!port) { console.error('Set DEVICE_PORT=<port> (the LILYGO port).'); process.exit(1); }
 mkdirSync(join(root, '.local'), {recursive: true});
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>
