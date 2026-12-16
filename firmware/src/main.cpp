@@ -22,6 +22,7 @@
 #include "fonts/FontSmall.h"
 #include "icons.h"
 #include "ca_bundle.h"
+#include "provisioning.h"
 
 static const uint32_t REFRESH_SECONDS = 600;      // normal cycle
 static const uint32_t BACKOFF_SECONDS = 1800;     // after 429 / reauth
@@ -56,17 +57,6 @@ static Provider claude("cl", "Claude");
 
 // ---------- NVS helpers ----------
 static String nvsGet(const char *k) { return prefs.getString(k, ""); }
-
-static bool removeIfPresent(const char *key) {
-  return !prefs.isKey(key) || prefs.remove(key);
-}
-
-static bool storeString(const char *key, const char *value) {
-  // putString returns zero both on failure and for an empty string.
-  // A missing password already means an open network.
-  if (!*value) return !strcmp(key, "pass") && removeIfPresent(key);
-  return prefs.putString(key, value) == strlen(value);
-}
 
 static uint32_t fnv(const String &s) {
   uint32_t h = 2166136261u;
@@ -135,29 +125,6 @@ static void printStatus() {
 }
 
 // ---------- USB serial provisioning ----------
-static bool storeProvisioning(const JsonDocument &doc) {
-  struct Map { const char *json, *nvs; };
-  static const Map map[] = {{"ssid", "ssid"}, {"pass", "pass"}, {"codex_token", "cx_tok"},
-                            {"codex_account", "cx_acc"}, {"claude_token", "cl_tok"},
-                            {"codex_refresh", "cx_ref"}, {"claude_refresh", "cl_ref"}};
-  bool codexRefresh = doc["codex_refresh"].is<const char *>();
-  for (const Map &m : map) {
-    if (doc[m.json].isUnbound()) continue;
-    if (codexRefresh && !strcmp(m.json, "codex_token")) continue;  // fetched fresh each cycle
-    const char *value = doc[m.json].as<const char *>();
-    if (!value || !storeString(m.nvs, value)) return false;
-  }
-  if (!doc["claude_exp"].isUnbound() &&
-      (!doc["claude_exp"].is<uint32_t>() || !prefs.putUInt("cl_exp", doc["claude_exp"].as<uint32_t>()))) return false;
-
-  // Clear rejection markers only after the replacement credentials were saved.
-  if (doc["codex_token"].is<const char *>() && !removeIfPresent("cx_bad")) return false;
-  if (doc["claude_token"].is<const char *>() && !removeIfPresent("cl_bad")) return false;
-  if (codexRefresh && (!removeIfPresent("cx_rbad") || !removeIfPresent("cx_tok"))) return false;
-  if (doc["claude_refresh"].is<const char *>() && !removeIfPresent("cl_rbad")) return false;
-  return true;
-}
-
 // One JSON command per line. A fresh nonce distinguishes this session from stale USB output.
 static void handleLine(const String &line) {
   JsonDocument doc;
@@ -178,7 +145,7 @@ static void handleLine(const String &line) {
   if (!strcmp(cmd, "refresh-test")) { refreshTest(doc["provider"] | "both"); return; }
   if (!strcmp(cmd, "clear")) { Serial.println(prefs.clear() ? "OK cleared" : "ERR storage"); return; }
   if (!strcmp(cmd, "provision")) {
-    Serial.println(storeProvisioning(doc) ? "OK provisioned" : "ERR storage");
+    Serial.println(credentials::storeProvisioning(prefs, doc) ? "OK provisioned" : "ERR storage");
     return;
   }
   Serial.println("ERR cmd");
@@ -347,19 +314,19 @@ static RefreshResult refreshToken(const char *prefix, const char *url, JsonDocum
   const char *fresh = doc["refresh_token"].as<const char *>();
   gLastRefreshChanged = fresh && *fresh && ref != fresh;
   // Never erase the previous refresh token to make space for a replacement.
-  if (gLastRefreshChanged && !storeString(refKey.c_str(), fresh)) return REFRESH_STORAGE_ERROR;
+  if (gLastRefreshChanged && !credentials::storeString(prefs, refKey.c_str(), fresh)) return REFRESH_STORAGE_ERROR;
 
   // A Codex access token is several kB: rewriting it in NVS fails once pages fragment, so it stays in RAM.
   if (persistAccess) {
     gLastAccessChanged = nvsGet(tokKey.c_str()) != newTok;
-    if (!storeString(tokKey.c_str(), newTok)) return REFRESH_STORAGE_ERROR;
+    if (!credentials::storeString(prefs, tokKey.c_str(), newTok)) return REFRESH_STORAGE_ERROR;
   }
   if (hasExpiresIn) {
     uint32_t life = doc["expires_in"] | 0;
     uint32_t expires = life ? (uint32_t)time(nullptr) + life : 0;
     if (!prefs.putUInt((String(prefix) + "_exp").c_str(), expires)) return REFRESH_STORAGE_ERROR;
   }
-  if (!removeIfPresent(badKey.c_str())) return REFRESH_STORAGE_ERROR;
+  if (!credentials::removeIfPresent(prefs, badKey.c_str())) return REFRESH_STORAGE_ERROR;
   if (accessOut) *accessOut = newTok;
   return REFRESH_OK;
 }

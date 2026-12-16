@@ -1,10 +1,12 @@
 // Asks the LILYGO what the Codex usage endpoint answers to its stored credentials (no secrets printed).
 // Sent ONCE per connection; takes ~30 s (Wi-Fi + request).
 //   DEVICE_PORT=<port> npm run device:diag
-import {spawnSync, spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {existsSync, openSync, writeSync, closeSync} from 'node:fs';
+import {readOptions} from './cli.mjs';
 import {configurePort, requirePort} from './serial.mjs';
 
+readOptions('npm run device:diag');
 const port = requirePort();
 console.log(`Waiting for ${port} (up to 11 min; press RST on the board to speed this up)...`);
 const deadline = Date.now() + 11 * 60 * 1000;

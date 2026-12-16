@@ -5,13 +5,17 @@ import {spawnSync} from 'node:child_process';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readOptions} from './cli.mjs';
 
+const {uninstall} = readOptions('node scripts/install-launchd.mjs [--uninstall]', {
+  uninstall: {type: 'boolean'},
+});
 const label = 'com.agents-usages.provision';
 const plist = join(homedir(), 'Library/LaunchAgents', `${label}.plist`);
 const domain = `gui/${process.getuid()}`;
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-if (process.argv.includes('--uninstall')) {
+if (uninstall) {
   spawnSync('launchctl', ['bootout', `${domain}/${label}`], {stdio: 'ignore'});
   if (existsSync(plist)) unlinkSync(plist);
   console.log('Removed.');

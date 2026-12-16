@@ -2,12 +2,17 @@
 // The device connects to Wi-Fi first, so this takes ~20-30 s. The command is sent ONCE per
 // connection: a repeat would rotate the refresh tokens a second time.
 //   DEVICE_PORT=<port> npm run device:refresh-test [-- codex|claude]
-import {spawnSync, spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {existsSync, openSync, writeSync, closeSync} from 'node:fs';
+import {isProvider, usageError} from './cli.mjs';
 import {configurePort, requirePort} from './serial.mjs';
 
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && !isProvider(args[0]))) {
+  usageError('npm run device:refresh-test [-- codex|claude]');
+}
+const provider = args[0] ?? 'both';
 const port = requirePort();
-const provider = ['codex', 'claude'].includes(process.argv[2]) ? process.argv[2] : 'both';
 console.log(`Waiting for ${port} (up to 11 min; press RST on the board to speed this up)...`);
 
 const deadline = Date.now() + 11 * 60 * 1000;

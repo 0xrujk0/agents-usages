@@ -18,6 +18,7 @@ import {homedir} from 'node:os';
 import {resolve, join} from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {createHash} from 'node:crypto';
+import {isProvider, readOptions, usageError} from './cli.mjs';
 import {findPort, provisionPort} from './serial.mjs';
 
 function fail(message) { console.error(message); process.exit(1); }
@@ -54,7 +55,17 @@ function codexTokens() {
   return null;
 }
 
-const separate = process.argv.includes('--separate');
+const usage = 'npm run provision:device -- [--separate [--force]] [--only=codex|claude] [--wifi] [--if-changed]';
+const {separate, force, only, wifi, 'if-changed': ifChanged} = readOptions(usage, {
+  separate: {type: 'boolean'},
+  force: {type: 'boolean'},
+  only: {type: 'string'},
+  wifi: {type: 'boolean'},
+  'if-changed': {type: 'boolean'},
+});
+if (only !== undefined && !isProvider(only)) usageError(usage);
+if (force && !separate) usageError(usage);
+
 if (separate) {
   process.env.CLAUDE_CONFIG_DIR ||= join(homedir(), '.claude-lilygo');
   process.env.CODEX_HOME ||= join(homedir(), '.codex-lilygo');
@@ -63,12 +74,11 @@ if (separate) {
   if (shared.length) fail('--separate must not use your main login directories (they would be rotated away).');
 }
 const separateMarker = fileURLToPath(new URL('../.local/separate-pushed', import.meta.url));
-if (separate && existsSync(separateMarker) && !process.argv.includes('--force'))
+if (separate && existsSync(separateMarker) && !force)
   fail('The device already owns its own login. Pushing the original refresh tokens again would invalidate them.\n' +
        'Create fresh logins in the -lilygo directories and rerun with --force.');
 
 const message = {cmd: 'provision'};
-const only = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7);   // codex | claude
 const claude = only === 'codex' ? null : claudeToken();
 if (claude) {
   message.claude_token = claude.accessToken;
@@ -83,7 +93,7 @@ if (codex) {
   if (separate) message.codex_refresh = codex.refresh_token;
 }
 
-if (process.argv.includes('--wifi')) {
+if (wifi) {
   const rl = createInterface({input: process.stdin, output: process.stdout});
   message.ssid = (await rl.question('Wi-Fi SSID: ')).trim();
   // Password is echoed by readline; run in a private terminal.
@@ -98,7 +108,7 @@ if (Object.keys(message).length === 1) fail('Nothing to send.');
 const stateDir = fileURLToPath(new URL('../.local/', import.meta.url));
 const stateFile = stateDir + 'pushed-digest';
 const digest = createHash('sha256').update(JSON.stringify(message)).digest('hex');
-if (process.argv.includes('--if-changed') && existsSync(stateFile) && readFileSync(stateFile, 'utf8') === digest) {
+if (ifChanged && existsSync(stateFile) && readFileSync(stateFile, 'utf8') === digest) {
   console.log('Tokens unchanged since last push; nothing to do.');
   process.exit(0);
 }

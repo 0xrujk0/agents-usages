@@ -71,13 +71,27 @@ CLAUDE_CONFIG_DIR=~/.claude-lilygo claude      # then /login   (or: CODEX_HOME=~
 DEVICE_PORT=<port> npm run provision:device -- --separate --only=claude --force
 ```
 
-Use `--only=codex` for Codex.
+Use `--only=codex` for Codex. Both `--only=codex` and `--only codex` work.
+Keep the `--` separator after the npm script name so npm forwards the options.
+The script accepts `--force` only with `--separate`. It rejects invalid provider names
+and repeated options before reading credentials or opening the port.
+
+## Switching login modes
+
+A push without `--separate` replaces each included provider's login with a desktop access
+token and removes its stored refresh token. The board then needs another push when that
+token expires. Use `--only=codex` or `--only=claude` to leave the other provider untouched.
+The same rule applies to launchd pushes and to logins sent alongside `--wifi`.
+
+To switch back, disable the launchd job if installed, create fresh separate logins and
+follow the re-login steps above. Switching modes does not make old refresh tokens reusable.
 
 ## Diagnostics
 
 ```sh
 DEVICE_PORT=... npm run device:status          # clock, battery, tokens, last quotas
-DEVICE_PORT=... npm run device:refresh-test    # force a token refresh (-- codex|claude)
+DEVICE_PORT=... npm run device:refresh-test    # refresh both providers
+DEVICE_PORT=... npm run device:refresh-test -- codex  # refresh only Codex (or use claude)
 DEVICE_PORT=... npm run device:diag            # usage HTTP status and token claims
 ```
 
@@ -86,12 +100,23 @@ notes, verified/unverified behaviour and known quirks.
 
 ## Project layout
 
-- `firmware/src/main.cpp`: the whole firmware. `firmware/src/fonts/`: generated fonts (DejaVu
+- `firmware/src/main.cpp`: main firmware. `firmware/src/provisioning.h`: credential storage.
+  `firmware/src/fonts/`: generated fonts (DejaVu
   Sans with diacritics). `firmware/src/icons.h`: Claude and OpenAI logos (Simple Icons, CC0).
 - `firmware/scripts/ca_bundle.py`: builds the CA bundle (`firmware/generated/` is git-ignored).
 - `scripts/`: USB provisioning and diagnostics.
 
 The display text is in English.
+
+## Local tests
+
+After building the firmware, run these checks on macOS or Linux without a board.
+
+```sh
+python3 tests/test_provision_usb.py
+c++ -std=c++17 -I firmware/.pio/libdeps/lilygo-t5-s3/ArduinoJson/src tests/test_provisioning.cpp -o firmware/.pio/test-provisioning
+firmware/.pio/test-provisioning
+```
 
 ## License
 

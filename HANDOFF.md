@@ -22,7 +22,8 @@ Unverified:
 
 ## Files
 
-- `firmware/src/main.cpp`: the whole firmware. `firmware/src/fonts/`: generated fonts.
+- `firmware/src/main.cpp`: main firmware. `firmware/src/provisioning.h`: credential storage.
+  `firmware/src/fonts/`: generated fonts.
   `firmware/src/icons.h`: Claude and OpenAI logos as bitmaps.
   `firmware/platformio.ini`, `firmware/scripts/ca_bundle.py`.
 - `scripts/provision-device.mjs`: Wi-Fi and tokens to NVS over USB.
@@ -46,7 +47,7 @@ Unverified:
   `-lilygo` directories on the Mac become invalid after the first rotation: do not use them.
   On "login expired": log in again in the `-lilygo` directories and run
   `npm run provision:device -- --separate --force`.
-- **The Codex access token is not stored.** The JWT is several kB, and NVS writes eventually fail
+- **In separate mode the Codex access token is not stored.** The JWT is several kB, and NVS writes eventually fail
   because the small partition (630 entries) gets fragmented. The board derives an access token
   from the refresh token at the start of each cycle and keeps it in RAM; only the small rotated
   refresh token goes to NVS. The original bug: the server rejected an old pre-upgrade token

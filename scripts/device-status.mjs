@@ -2,10 +2,12 @@
 // The device never reports tokens or Wi-Fi credentials. The USB port exists only while the
 // device is awake, so this waits for it (press RST to wake it immediately).
 //   DEVICE_PORT=<port> npm run device:status
-import {spawnSync, spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {existsSync, openSync, writeSync, closeSync} from 'node:fs';
+import {readOptions} from './cli.mjs';
 import {configurePort, requirePort} from './serial.mjs';
 
+readOptions('npm run device:status');
 const port = requirePort();
 console.log(`Waiting for ${port} (up to 11 min; press RST on the board to speed this up)...`);
 

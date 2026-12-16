@@ -31,9 +31,9 @@ class ProvisionUSB(unittest.TestCase):
             os.close(self.master)
             self.master = None
 
-    def start(self):
+    def start(self, script='provision-device', args=('--only=codex', '--separate', '--force')):
         self.proc = subprocess.Popen(
-            [self.node, 'scripts/provision-device.mjs', '--only=codex', '--separate', '--force'],
+            [self.node, f'scripts/{script}.mjs', *args],
             cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(self.proc.wait)
         self.addCleanup(self.proc.kill)
@@ -65,6 +65,40 @@ class ProvisionUSB(unittest.TestCase):
         while self.master is not None and select.select([self.master], [], [], 0)[0]:
             self.assertNotIn(b'provision', os.read(self.master, 4096))
         return err
+
+    def test_invalid_args_stop_before_usb_or_launchd(self):
+        cases = {
+            'provision-device': [
+                ['--separate', '--force', '--only=cluade'], ['--only='], ['--only'],
+                ['--only=codex', '--only', 'claude'], ['--only', '--force'],
+                ['--seperate'], ['--wifi=false'], ['--force'], ['claude'],
+            ],
+            'device-refresh-test': [['cluade'], [''], ['codex', 'claude'], ['--only=codex']],
+            'device-status': [['unexpected']],
+            'device-diag': [['--typo']],
+            'install-launchd': [['--uninstal'], ['--uninstall', 'extra']],
+        }
+        env = dict(self.env, HOME=str(self.root), PATH=str(self.root))
+        for script, examples in cases.items():
+            for args in examples:
+                with self.subTest(script=script, args=args):
+                    result = subprocess.run(
+                        [self.node, f'scripts/{script}.mjs', *args], cwd=self.root, env=env,
+                        capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn('Usage:', result.stderr)
+                    self.assertEqual(result.stdout, '')
+                    self.assertFalse(self.state.exists())
+                    self.assertFalse(select.select([self.master], [], [], 0)[0])
+
+    def test_refresh_provider_selection(self):
+        for args, provider in [((), 'both'), (('codex',), 'codex'), (('claude',), 'claude')]:
+            with self.subTest(provider=provider):
+                self.start('device-refresh-test', args)
+                self.assertEqual(self.receive(), {'cmd': 'refresh-test', 'provider': provider})
+                os.write(self.master, b'REFRESH {"providers":{}}\r\n')
+                out, err = self.proc.communicate(timeout=3)
+                self.assertEqual(self.proc.returncode, 0, out + err)
 
     def test_confirmed_transfer(self):
         nonce = self.probe()
