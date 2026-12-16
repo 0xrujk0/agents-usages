@@ -11,14 +11,14 @@
 //   npm run provision:device -- --wifi  # also asks for Wi-Fi SSID/password
 //   DEVICE_PORT=<port> npm run provision:device
 //   npm run provision:device -- --if-changed  # for launchd: send only when a token changed
-import {spawnSync, spawn} from 'node:child_process';
-import {readFileSync, writeFileSync, existsSync, readdirSync, openSync, writeSync, closeSync, mkdirSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {readFileSync, writeFileSync, existsSync, mkdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {homedir} from 'node:os';
 import {resolve, join} from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {createHash} from 'node:crypto';
-import {configurePort, findPort} from './serial.mjs';
+import {findPort, provisionPort} from './serial.mjs';
 
 function fail(message) { console.error(message); process.exit(1); }
 
@@ -104,28 +104,28 @@ if (process.argv.includes('--if-changed') && existsSync(stateFile) && readFileSy
 }
 
 const port = findPort();
-const line = JSON.stringify(message) + '\n';
-// The USB port exists only while the device is awake (it vanishes in deep sleep and
-// the device listens for ~15 s after each wake-up, every 10 min). Wait for it, then
-// resend until acknowledged. Press RST to wake it immediately.
+const deviceFile = join(stateDir, 'device-id');
+// The USB port vanishes in deep sleep. Only wait before opening it.
 console.log(`Waiting for ${port} (up to 11 min; press RST on the board to speed this up)...`);
 const deadline = Date.now() + 11 * 60 * 1000;
-let ok = false;
-while (!ok && Date.now() < deadline) {
-  if (!existsSync(port)) { await new Promise(r => setTimeout(r, 200)); continue; }
-  configurePort(port);
-  const reader = spawn('cat', [port], {stdio: ['ignore', 'pipe', 'ignore']});
-  let reply = '';
-  reader.stdout.on('data', d => { reply += d; });
-  for (let i = 0; i < 30 && !ok && existsSync(port); i++) {
-    try { const fd = openSync(port, 'w'); try { writeSync(fd, line); } finally { closeSync(fd); } } catch {}
-    await new Promise(r => setTimeout(r, 400));
-    ok = /OK provisioned/.test(reply);
-  }
-  reader.kill();
+while (!existsSync(port)) {
+  if (Date.now() >= deadline) fail('USB port did not appear. Check the cable and port.');
+  await new Promise(r => setTimeout(r, 200));
 }
-if (!ok) fail('No acknowledgement from device. Check the cable/port and retry.');
+let expectedId = null;
+try {
+  expectedId = readFileSync(deviceFile, 'utf8').trim();
+} catch (error) {
+  if (error.code !== 'ENOENT') fail('Cannot read .local/device-id. No credentials sent.');
+}
+let deviceId;
+try {
+  deviceId = await provisionPort(port, message, expectedId);
+} catch (error) {
+  fail(error.message);
+}
 mkdirSync(stateDir, {recursive: true, mode: 0o700});
+if (expectedId === null) writeFileSync(deviceFile, deviceId + '\n', {mode: 0o600, flag: 'wx'});
 writeFileSync(stateFile, digest, {mode: 0o600});
 if (separate) writeFileSync(separateMarker, new Date().toISOString() + '\n', {mode: 0o600});
 console.log('Device provisioned:', Object.keys(message).filter(k => k !== 'cmd' && k !== 'pass' && !/token|refresh/.test(k)).join(', ') + (separate ? ' [own login incl. refresh tokens]' : '') +

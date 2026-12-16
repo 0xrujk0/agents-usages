@@ -1,0 +1,143 @@
+"""USB provisioning integration tests. Run with python3 tests/test_provision_usb.py."""
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+class ProvisionUSB(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.state = self.root / '.local'
+        shutil.copytree(Path(__file__).resolve().parents[1] / 'scripts', self.root / 'scripts')
+        (self.root / 'auth.json').write_text(json.dumps({'tokens': {
+            'access_token': 'test-access', 'account_id': 'test-id', 'refresh_token': 'test-refresh',
+        }}))
+        self.master, self.slave = os.openpty()
+        self.addCleanup(os.close, self.slave)
+        self.addCleanup(self.disconnect)
+        self.env = dict(os.environ, DEVICE_PORT=os.ttyname(self.slave), CODEX_HOME=str(self.root),
+                        CLAUDE_CONFIG_DIR=str(self.root))
+        self.node = subprocess.check_output(['node', '-p', 'process.execPath'], text=True).strip()
+
+    def disconnect(self):
+        if self.master is not None:
+            os.close(self.master)
+            self.master = None
+
+    def start(self):
+        self.proc = subprocess.Popen(
+            [self.node, 'scripts/provision-device.mjs', '--only=codex', '--separate', '--force'],
+            cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.proc.wait)
+        self.addCleanup(self.proc.kill)
+
+    def receive(self):
+        data = b''
+        while not data.endswith(b'\n'):
+            self.assertTrue(select.select([self.master], [], [], 3)[0], 'No USB frame')
+            data += os.read(self.master, 4096)
+        return json.loads(data)
+
+    def probe(self):
+        self.start()
+        hello = self.receive()
+        self.assertEqual(set(hello), {'cmd', 'nonce'})
+        self.assertEqual(hello['cmd'], 'hello')
+        self.assertRegex(hello['nonce'], '^[0-9a-f]{32}$')
+        return hello['nonce']
+
+    def identify(self, nonce):
+        os.write(self.master, f'HELLO agents-usages/lilygo-t5-s3/1 {nonce} 123456abcdef\r\n'.encode())
+
+    def finish(self, success=False):
+        out, err = self.proc.communicate(timeout=8)
+        self.assertEqual(self.proc.returncode, 0 if success else 1, out + err)
+        self.assertNotIn('test-refresh', out + err)
+        for file in ('pushed-digest', 'separate-pushed'):
+            self.assertEqual((self.state / file).exists(), success)
+        while self.master is not None and select.select([self.master], [], [], 0)[0]:
+            self.assertNotIn(b'provision', os.read(self.master, 4096))
+        return err
+
+    def test_confirmed_transfer(self):
+        nonce = self.probe()
+        os.write(self.master, b'OK provisioned\r\n')  # stale ACK
+        self.identify(nonce)
+        self.assertEqual(self.receive()['codex_refresh'], 'test-refresh')
+        os.write(self.master, b'OK provisioned\r\n')
+        self.finish(True)
+        self.assertEqual((self.state / 'device-id').read_text().strip(), '123456abcdef')
+
+    def test_stale_nonce_and_echo(self):
+        nonce = self.probe()
+        self.identify('0' * 32)
+        os.write(self.master, (json.dumps({'cmd': 'hello', 'nonce': nonce}) + '\n').encode())
+        self.assertEqual(self.receive()['cmd'], 'hello')
+        os.write(self.master, b'ERR cmd\r\n')
+        self.assertIn('outdated firmware', self.finish())
+
+    def test_different_board_even_with_force(self):
+        self.state.mkdir()
+        (self.state / 'device-id').write_text('111111111111\n')
+        self.identify(self.probe())
+        self.assertIn('Different board', self.finish())
+
+    def test_port_path_changed_during_verification(self):
+        alias = self.root / 'port'
+        alias.symlink_to(os.ttyname(self.slave))
+        self.env['DEVICE_PORT'] = str(alias)
+        nonce = self.probe()
+        other, slave = os.openpty()
+        self.addCleanup(os.close, other)
+        self.addCleanup(os.close, slave)
+        alias.unlink()
+        alias.symlink_to(os.ttyname(slave))
+        self.identify(nonce)
+        self.assertEqual(self.receive()['cmd'], 'provision')
+        os.write(self.master, b'OK provisioned\r\n')
+        self.finish(True)
+        self.assertFalse(select.select([other], [], [], 0)[0])
+
+    def test_disconnect_before_ack(self):
+        self.identify(self.probe())
+        self.assertEqual(self.receive()['cmd'], 'provision')
+        self.disconnect()
+        self.finish()
+        self.assertFalse((self.state / 'device-id').exists())
+
+    def test_failed_configuration(self):
+        self.env['PATH'] = str(self.root)
+        self.start()
+        self.assertIn('stty', self.finish())
+        self.assertFalse(select.select([self.master], [], [], 0)[0])
+
+    def test_regular_file(self):
+        target = self.root / 'file'
+        target.write_text('unchanged')
+        self.env['DEVICE_PORT'] = str(target)
+        self.start()
+        self.assertIn('serial terminal', self.finish())
+        self.assertEqual(target.read_text(), 'unchanged')
+
+    def test_storage_error(self):
+        self.identify(self.probe())
+        self.assertEqual(self.receive()['cmd'], 'provision')
+        os.write(self.master, b'ERR storage\r\n')
+        self.assertIn('storage error', self.finish())
+        self.assertFalse((self.state / 'device-id').exists())
+
+    def test_missing_ack_does_not_replay(self):
+        self.identify(self.probe())
+        self.assertEqual(self.receive()['cmd'], 'provision')
+        self.assertIn('No acknowledgement', self.finish())
+
+
+if __name__ == '__main__':
+    unittest.main()

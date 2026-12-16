@@ -32,15 +32,20 @@ if (!result) { console.error('No answer from device.'); process.exit(1); }
 
 const inn = t => { if (!t) return 'unknown'; const s = t - result.now; return s < 0 ? 'already expired' : s < 7200 ? `in ${Math.round(s / 60)} min` : s < 172800 ? `in ${(s / 3600).toFixed(1)} h` : `in ${(s / 86400).toFixed(1)} d`; };
 console.log(`\nWi-Fi: ${result.online ? 'connected' : 'NOT connected'}, clock: ${result.clock_ok ? 'ok' : 'not synced'}`);
-const hint = {ok: 'refresh succeeded, new refresh token stored',
+const hint = {ok: 'refresh succeeded',
+  storage_error: 'device storage write failed. The previous refresh token may no longer be valid. Check NVS before retrying.',
   rejected: 'server rejected the refresh token (400/401); log in again and use --force',
   failed: 'temporary error (403/429/5xx/network), retry; a 403 means the endpoint blocks the cloud/IP',
   skipped_no_network_or_clock: 'HTTPS needs Wi-Fi and a synced clock'};
 if (result.nvs_total) console.log(`NVS: ${result.nvs_used}/${result.nvs_total} entries used, ${result.nvs_free} free`);
 for (const [name, p] of Object.entries(result.providers || {})) {
-  console.log(`${name}: ${p.result}${p.http !== undefined ? ` (HTTP ${p.http || '-'})` : ''}${p.access_expires ? `, new access token valid ${inn(p.access_expires)}` : ''}\n  ${hint[p.result]}`);
-  if (p.result === 'ok') {
-    console.log(`  storage write: ${p.store_ok ? 'ok' : 'FAILED'}, access token ${p.access_changed ? 'new' : 'SAME as before'}, refresh token ${p.refresh_changed ? 'new' : 'same'}`);
+  // Older firmware can report a failed write alongside result "ok".
+  const outcome = p.store_ok === false ? 'storage_error' : p.result;
+  console.log(`${name}: ${outcome}${p.http !== undefined ? ` (HTTP ${p.http || '-'})` : ''}${p.access_expires ? `, new access token valid ${inn(p.access_expires)}` : ''}\n  ${hint[outcome]}`);
+  if (outcome === 'storage_error') process.exitCode = 1;
+  if (outcome === 'ok') {
+    const access = p.access_changed === undefined ? '' : `, access token ${p.access_changed ? 'new' : 'same'}`;
+    console.log(`  storage write: ok${access}, refresh token ${p.refresh_changed ? 'new' : 'same'}`);
     const k = p.claims;
     if (k) console.log(`  issued ${k.iat ? new Date(k.iat * 1000).toLocaleString('en-GB') : '-'}, plan in token: ${k.plan_claim ?? '-'}`);
   }

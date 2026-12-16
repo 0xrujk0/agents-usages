@@ -29,7 +29,10 @@ if (!result) { console.error('No answer from device.'); process.exit(1); }
 const when = t => t ? `${new Date(t * 1000).toLocaleString('sk-SK')} (${((t - result.now) / 3600).toFixed(1)} h)` : '-';
 console.log(`\nWi-Fi: ${result.online ? 'ok' : 'NIE'}, hodiny: ${result.clock_ok ? 'ok' : 'NIE'}`);
 const c = result.codex;
-if (c) {
+if (c && c.http === undefined) {
+  console.error(`Codex usage skipped. Refresh: ${c.refresh_result ?? 'no access token'} (HTTP ${c.refresh_http || '-'}).`);
+  process.exitCode = 1;
+} else if (c) {
   console.log(`Codex usage: HTTP ${c.http}${c.error ? `\n  server response: ${c.error}` : ''}`);
   const k = c.claims || {};
   console.log(`  token: issued ${when(k.iat)}, valid until ${when(k.exp)}`);

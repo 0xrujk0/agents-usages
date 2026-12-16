@@ -48,6 +48,14 @@ own OAuth tokens. No server and no always-on computer is needed.
    DEVICE_PORT=<port> npm run provision:device -- --separate --wifi
    ```
 
+   Update the firmware before using this version of the script. It checks for a fresh reply
+   from the firmware before sending credentials, even with an explicit port or `--force`.
+   Connect only the intended board on first use. After a successful transfer the script saves
+   its reported chip ID in `.local/device-id` and refuses a different ID on subsequent runs.
+   This guards against accidental port mix-ups. A device imitating the firmware could spoof the ID.
+   To switch boards, move `.local/device-id` aside, create fresh logins and repeat step 3
+   with `--force`. Check the port first.
+
    Do not use these two logins anywhere else afterwards; your copy becomes invalid after the
    board's first token rotation. A second `--separate` run is refused without `--force`.
    Do not install the launchd job (`provision:install`) in this mode.

@@ -57,6 +57,17 @@ static Provider claude("cl", "Claude");
 // ---------- NVS helpers ----------
 static String nvsGet(const char *k) { return prefs.getString(k, ""); }
 
+static bool removeIfPresent(const char *key) {
+  return !prefs.isKey(key) || prefs.remove(key);
+}
+
+static bool storeString(const char *key, const char *value) {
+  // putString returns zero both on failure and for an empty string.
+  // A missing password already means an open network.
+  if (!*value) return !strcmp(key, "pass") && removeIfPresent(key);
+  return prefs.putString(key, value) == strlen(value);
+}
+
 static uint32_t fnv(const String &s) {
   uint32_t h = 2166136261u;
   for (size_t i = 0; i < s.length(); i++) { h ^= (uint8_t)s[i]; h *= 16777619u; }
@@ -124,33 +135,50 @@ static void printStatus() {
 }
 
 // ---------- USB serial provisioning ----------
-// One JSON line: {"cmd":"provision","ssid":..,"pass":..,"codex_token":..,
-// "codex_account":..,"claude_token":..}  or {"cmd":"clear"}. Replies OK / ERR only.
+static bool storeProvisioning(const JsonDocument &doc) {
+  struct Map { const char *json, *nvs; };
+  static const Map map[] = {{"ssid", "ssid"}, {"pass", "pass"}, {"codex_token", "cx_tok"},
+                            {"codex_account", "cx_acc"}, {"claude_token", "cl_tok"},
+                            {"codex_refresh", "cx_ref"}, {"claude_refresh", "cl_ref"}};
+  bool codexRefresh = doc["codex_refresh"].is<const char *>();
+  for (const Map &m : map) {
+    if (doc[m.json].isUnbound()) continue;
+    if (codexRefresh && !strcmp(m.json, "codex_token")) continue;  // fetched fresh each cycle
+    const char *value = doc[m.json].as<const char *>();
+    if (!value || !storeString(m.nvs, value)) return false;
+  }
+  if (!doc["claude_exp"].isUnbound() &&
+      (!doc["claude_exp"].is<uint32_t>() || !prefs.putUInt("cl_exp", doc["claude_exp"].as<uint32_t>()))) return false;
+
+  // Clear rejection markers only after the replacement credentials were saved.
+  if (doc["codex_token"].is<const char *>() && !removeIfPresent("cx_bad")) return false;
+  if (doc["claude_token"].is<const char *>() && !removeIfPresent("cl_bad")) return false;
+  if (codexRefresh && (!removeIfPresent("cx_rbad") || !removeIfPresent("cx_tok"))) return false;
+  if (doc["claude_refresh"].is<const char *>() && !removeIfPresent("cl_rbad")) return false;
+  return true;
+}
+
+// One JSON command per line. A fresh nonce distinguishes this session from stale USB output.
 static void handleLine(const String &line) {
   JsonDocument doc;
   if (deserializeJson(doc, line)) { Serial.println("ERR json"); return; }
   const char *cmd = doc["cmd"] | "";
+  if (!strcmp(cmd, "hello")) {
+    const char *nonce = doc["nonce"] | "";
+    if (strlen(nonce) != 32 || strspn(nonce, "0123456789abcdef") != 32) {
+      Serial.println("ERR nonce");
+      return;
+    }
+    Serial.printf("HELLO agents-usages/lilygo-t5-s3/1 %s %012llx\r\n",
+                  nonce, (unsigned long long)ESP.getEfuseMac());
+    return;
+  }
   if (!strcmp(cmd, "status")) { printStatus(); return; }
   if (!strcmp(cmd, "diag")) { diagTest(); return; }
   if (!strcmp(cmd, "refresh-test")) { refreshTest(doc["provider"] | "both"); return; }
-  if (!strcmp(cmd, "clear")) { prefs.clear(); Serial.println("OK cleared"); return; }
+  if (!strcmp(cmd, "clear")) { Serial.println(prefs.clear() ? "OK cleared" : "ERR storage"); return; }
   if (!strcmp(cmd, "provision")) {
-    struct Map { const char *json, *nvs; };
-    static const Map map[] = {{"ssid", "ssid"}, {"pass", "pass"}, {"codex_token", "cx_tok"},
-                              {"codex_account", "cx_acc"}, {"claude_token", "cl_tok"},
-                              {"codex_refresh", "cx_ref"}, {"claude_refresh", "cl_ref"}};
-    for (const Map &m : map) {
-      if (!doc[m.json].is<const char *>()) continue;
-      if (!strcmp(m.json, "codex_token") && doc["codex_refresh"].is<const char *>()) continue;   // fetched fresh each cycle
-      prefs.putString(m.nvs, doc[m.json].as<const char *>());
-    }
-    // A new token deserves a fresh attempt even if the previous one was rejected.
-    if (doc["codex_token"].is<const char *>()) prefs.remove("cx_bad");
-    if (doc["claude_token"].is<const char *>()) prefs.remove("cl_bad");
-    if (doc["codex_refresh"].is<const char *>()) { prefs.remove("cx_rbad"); prefs.remove("cx_tok"); }
-    if (doc["claude_refresh"].is<const char *>()) prefs.remove("cl_rbad");
-    if (doc["claude_exp"].is<uint32_t>()) prefs.putUInt("cl_exp", doc["claude_exp"].as<uint32_t>());
-    Serial.println("OK provisioned");
+    Serial.println(storeProvisioning(doc) ? "OK provisioned" : "ERR storage");
     return;
   }
   Serial.println("ERR cmd");
@@ -253,9 +281,24 @@ static int codeToStatus(Provider &p, int code) {
 }
 
 // ---------- OAuth refresh (device owns its own login; never share it with a desktop client) ----------
-enum RefreshResult { REFRESH_OK, REFRESH_REJECTED, REFRESH_FAILED };
+enum RefreshResult { REFRESH_OK, REFRESH_REJECTED, REFRESH_FAILED, REFRESH_STORAGE_ERROR };
 static int gLastRefreshHttp = 0;   // diagnostics only (0 = no request was sent)
-static bool gLastStoreOk = true, gLastAccessChanged = false, gLastRefreshChanged = false;
+static bool gLastAccessChanged = false, gLastRefreshChanged = false;
+
+static const char *refreshResultName(RefreshResult r) {
+  if (r == REFRESH_OK) return "ok";
+  if (r == REFRESH_REJECTED) return "rejected";
+  if (r == REFRESH_STORAGE_ERROR) return "storage_error";
+  return "failed";
+}
+
+static bool checkRefresh(Provider &p, RefreshResult r) {
+  if (r == REFRESH_OK) return true;
+  if (r == REFRESH_STORAGE_ERROR) setStatus(p, "storage_error");
+  else if (r == REFRESH_REJECTED) setStatus(p, "reauth_required");
+  else setStatus(p, "network_error");
+  return false;
+}
 
 static uint32_t jwtExp(const String &jwt) {
   int a = jwt.indexOf('.'), b = jwt.indexOf('.', a + 1);
@@ -284,6 +327,7 @@ static RefreshResult refreshToken(const char *prefix, const char *url, JsonDocum
                                   bool persistAccess, String *accessOut) {
   String refKey = String(prefix) + "_ref", tokKey = String(prefix) + "_tok", badKey = String(prefix) + "_bad",
          rbadKey = String(prefix) + "_rbad";
+  gLastRefreshHttp = 0;
   String ref = nvsGet(refKey.c_str());
   if (!ref.length() || prefs.getUInt(rbadKey.c_str(), 0) == fnv(ref)) return REFRESH_REJECTED;
   req["grant_type"] = "refresh_token";
@@ -291,39 +335,32 @@ static RefreshResult refreshToken(const char *prefix, const char *url, JsonDocum
   String payload, body;
   serializeJson(req, payload);
   uint32_t retryAfter = 0;
-  gLastRefreshHttp = 0;
   int code = httpGet(url, headers, body, retryAfter, &payload);
   gLastRefreshHttp = code;
   payload = "";
   if (code == 400 || code == 401) { prefs.putUInt(rbadKey.c_str(), fnv(ref)); return REFRESH_REJECTED; }
   if (code < 200 || code >= 300) return REFRESH_FAILED;  // 403/429/5xx/network: retry next cycle
   JsonDocument doc;
-  if (deserializeJson(doc, body) || !doc["access_token"].is<const char *>()) return REFRESH_FAILED;
-  String oldTok = nvsGet(tokKey.c_str());
+  if (deserializeJson(doc, body)) return REFRESH_FAILED;
   const char *newTok = doc["access_token"].as<const char *>();
-  bool refOk = true;
-  gLastRefreshChanged = false;
-  if (doc["refresh_token"].is<const char *>() && strlen(doc["refresh_token"].as<const char *>())) {
-    gLastRefreshChanged = ref != doc["refresh_token"].as<const char *>();
-    const char *fresh = doc["refresh_token"].as<const char *>();
-    refOk = prefs.putString(refKey.c_str(), fresh) > 0;
-    if (!refOk) {   // losing this token would end the login: free the old copy and retry once
-      prefs.remove(refKey.c_str());
-      refOk = prefs.putString(refKey.c_str(), fresh) > 0;
-    }
-  }
-  if (accessOut) *accessOut = newTok;
+  if (!newTok || !*newTok) return REFRESH_FAILED;
+  const char *fresh = doc["refresh_token"].as<const char *>();
+  gLastRefreshChanged = fresh && *fresh && ref != fresh;
+  // Never erase the previous refresh token to make space for a replacement.
+  if (gLastRefreshChanged && !storeString(refKey.c_str(), fresh)) return REFRESH_STORAGE_ERROR;
+
   // A Codex access token is several kB: rewriting it in NVS fails once pages fragment, so it stays in RAM.
-  bool tokOk = true;
-  if (persistAccess) tokOk = prefs.putString(tokKey.c_str(), newTok) > 0;
-  else prefs.remove(tokKey.c_str());
-  gLastStoreOk = refOk && tokOk;   // putString returns 0 when NVS is full or the write fails
-  gLastAccessChanged = oldTok != newTok;
-  prefs.remove(badKey.c_str());
+  if (persistAccess) {
+    gLastAccessChanged = nvsGet(tokKey.c_str()) != newTok;
+    if (!storeString(tokKey.c_str(), newTok)) return REFRESH_STORAGE_ERROR;
+  }
   if (hasExpiresIn) {
     uint32_t life = doc["expires_in"] | 0;
-    prefs.putUInt((String(prefix) + "_exp").c_str(), life ? (uint32_t)time(nullptr) + life : 0);
+    uint32_t expires = life ? (uint32_t)time(nullptr) + life : 0;
+    if (!prefs.putUInt((String(prefix) + "_exp").c_str(), expires)) return REFRESH_STORAGE_ERROR;
   }
+  if (!removeIfPresent(badKey.c_str())) return REFRESH_STORAGE_ERROR;
+  if (accessOut) *accessOut = newTok;
   return REFRESH_OK;
 }
 
@@ -349,8 +386,8 @@ static bool prepareToken(Provider &p, const char *prefix, String &token, uint32_
   bool haveRef = nvsGet((String(prefix) + "_ref").c_str()).length();
   if (haveRef && (!token.length() || (exp && exp < (uint32_t)time(nullptr) + 900))) {
     RefreshResult r = refresh();
-    if (r == REFRESH_REJECTED) { setStatus(p, "reauth_required"); return false; }
-    if (r == REFRESH_FAILED && !token.length()) { setStatus(p, "network_error"); return false; }
+    if (r == REFRESH_FAILED && token.length()) return true;  // still try the cached token
+    if (!checkRefresh(p, r)) return false;
     token = nvsGet((String(prefix) + "_tok").c_str());
   }
   if (!token.length()) { setStatus(p, "not_configured"); return false; }
@@ -364,9 +401,7 @@ static bool fetchCodex(Provider &p) {
   if (haveRef) {
     // The access token is too large to rewrite in NVS every cycle, so it lives in RAM: one refresh per cycle
     // also keeps the plan claims current after a subscription change.
-    RefreshResult r = refreshCodex(&token);
-    if (r == REFRESH_REJECTED) { setStatus(p, "reauth_required"); return false; }
-    if (r == REFRESH_FAILED) { setStatus(p, "network_error"); return false; }
+    if (!checkRefresh(p, refreshCodex(&token))) return false;
   } else {
     token = nvsGet("cx_tok");
     if (prefs.getUInt("cx_bad", 0) == fnv(token)) { setStatus(p, "reauth_required"); return false; }
@@ -423,9 +458,7 @@ static bool fetchClaude(Provider &p) {
                     {"User-Agent", "agents-usages/0.1"}, {"anthropic-beta", "oauth-2025-04-20"}},
                    body, p.retryAfter);
     if (code != 401 || !haveRef || attempt) break;
-    RefreshResult r = refreshClaude();
-    if (r == REFRESH_REJECTED) { setStatus(p, "reauth_required"); return false; }
-    if (r == REFRESH_FAILED) { setStatus(p, "network_error"); return false; }
+    if (!checkRefresh(p, refreshClaude())) return false;
     token = nvsGet("cl_tok");
   }
   if (code < 200 || code >= 300) {
@@ -595,6 +628,7 @@ static const char *statusLabel(const char *s) {
   if (!strcmp(s, "access_denied")) return "access denied";
   if (!strcmp(s, "rate_limited")) return "rate limited";
   if (!strcmp(s, "network_error")) return "network error";
+  if (!strcmp(s, "storage_error")) return "storage error";
   if (!strcmp(s, "invalid_payload")) return "unexpected response";
   return "service error";
 }
@@ -789,10 +823,11 @@ static void refreshTest(const String &which) {
     String ram;
     bool codex = !strcmp(t.key, "cx");
     RefreshResult r = codex ? refreshCodex(&ram) : refreshClaude(&ram);
-    o["result"] = r == REFRESH_OK ? "ok" : r == REFRESH_REJECTED ? "rejected" : "failed";
+    o["result"] = refreshResultName(r);
     o["http"] = gLastRefreshHttp;   // 0 = refused locally: no refresh token or it was already rejected
+    if (r == REFRESH_OK || r == REFRESH_STORAGE_ERROR) o["store_ok"] = r == REFRESH_OK;
     if (r == REFRESH_OK) {
-      o["store_ok"] = gLastStoreOk;
+      if (!codex) o["access_changed"] = gLastAccessChanged;
       o["refresh_changed"] = gLastRefreshChanged;
       if (codex) jwtClaimsInto(ram, o["claims"].to<JsonObject>());
       else o["access_expires"] = prefs.getUInt("cl_exp", 0);
@@ -845,17 +880,21 @@ static void diagTest() {
   if (clockOk) {
     String tok, acc = nvsGet("cx_acc");
     JsonObject o = d["codex"].to<JsonObject>();
-    if (nvsGet("cx_ref").length()) { RefreshResult r = refreshCodex(&tok); o["refresh_http"] = gLastRefreshHttp; (void)r; }
-    else tok = nvsGet("cx_tok");
-    jwtClaimsInto(tok, o["claims"].to<JsonObject>());
-    String body;
-    uint32_t ra = 0;
-    int code = httpGet("https://chatgpt.com/backend-api/wham/usage",
-                       {{"Authorization", "Bearer " + tok}, {"ChatGPT-Account-Id", acc}, {"Accept", "application/json"},
-                        {"User-Agent", "codex_cli_rs/0.167.1 (agents-usages/0.1)"},
-                        {"OpenAI-Beta", "codex-1"}, {"originator", "codex_cli_rs"}}, body, ra);
-    o["http"] = code;
-    if (code >= 400) o["error"] = body.substring(0, 200);
+    if (nvsGet("cx_ref").length()) {
+      o["refresh_result"] = refreshResultName(refreshCodex(&tok));
+      o["refresh_http"] = gLastRefreshHttp;
+    } else tok = nvsGet("cx_tok");
+    if (tok.length()) {
+      jwtClaimsInto(tok, o["claims"].to<JsonObject>());
+      String body;
+      uint32_t ra = 0;
+      int code = httpGet("https://chatgpt.com/backend-api/wham/usage",
+                         {{"Authorization", "Bearer " + tok}, {"ChatGPT-Account-Id", acc}, {"Accept", "application/json"},
+                          {"User-Agent", "codex_cli_rs/0.167.1 (agents-usages/0.1)"},
+                          {"OpenAI-Beta", "codex-1"}, {"originator", "codex_cli_rs"}}, body, ra);
+      o["http"] = code;
+      if (code >= 400) o["error"] = body.substring(0, 200);
+    }
     o["account_id_len"] = acc.length();
   }
   if (online) WiFi.disconnect(true);
