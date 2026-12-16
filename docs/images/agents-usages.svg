@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 94 13" width="470" height="65" role="img" aria-labelledby="title">
+  <title id="title">agents-usages</title>
+  <style>
+    .ink { fill: #24292f }
+    @media (prefers-color-scheme: dark) { .ink { fill: #f0f3f6 } }
+  </style>
+  <defs>
+    <path id="a" d="M1 0h3v1H1zM4 1h1v4H1V4h3V3H1V2h3zM0 3h1v1H0z"/>
+    <path id="g" d="M1 0h4v6H4V5H1V4h3V1H1zM0 1h1v3H0zM1 6h3v1H1z"/>
+    <path id="e" d="M1 0h3v1H1zM0 1h1v1h3V1h1v2H1v1H0zM1 4h4v1H1z"/>
+    <path id="s" d="M1 0h4v1H1zM0 1h1v1H0zM1 2h3v1H1zM4 3h1v1H4zM0 4h4v1H0z"/>
+  </defs>
+  <g class="ink">
+    <rect x="0" y="1.5" width="13" height="10" rx="1.8"/>
+    <rect x="1" y="2.5" width="11" height="8" rx=".8" fill="#faf7ef"/>
+    <path d="M2.5 4.5h8V6h-8zM2.5 7h8v1.5h-8z" fill="#dad7cf"/>
+    <path d="M2.5 4.5h5.5V6H2.5z" fill="#168476"/>
+    <path d="M2.5 7h3v1.5h-3z" fill="#d46842"/>
+    <g transform="translate(17 4)">
+      <use href="#a"/>
+      <use href="#g" x="6"/>
+      <use href="#e" x="12"/>
+      <path d="M18 0h4v1h-3v4h-1zM22 1h1v4h-1z"/>
+      <path d="M25-2h1v2h3v1h-3v3h-1V1h-1V0h1zM26 4h3v1h-3z"/>
+      <use href="#s" x="30"/>
+      <path d="M36 2h5v1h-5z"/>
+      <path d="M42 0h1v4h-1zM46 0h1v5h-4V4h3z"/>
+      <use href="#s" x="48"/>
+      <use href="#a" x="54"/>
+      <use href="#g" x="60"/>
+      <use href="#e" x="66"/>
+      <use href="#s" x="72"/>
+    </g>
+  </g>
+</svg>
