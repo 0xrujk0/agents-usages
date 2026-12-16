@@ -6,6 +6,7 @@ import select
 import shutil
 import subprocess
 import tempfile
+import termios
 import unittest
 
 
@@ -137,6 +138,49 @@ class ProvisionUSB(unittest.TestCase):
         os.write(self.master, b'OK provisioned\r\n')
         self.finish(True)
         self.assertEqual((self.state / 'device-id').read_text().strip(), '123456abcdef')
+
+    def wifi_prompt(self, keys, success):
+        terminal, slave = os.openpty()
+        self.addCleanup(os.close, terminal)
+        self.addCleanup(os.close, slave)
+        before = termios.tcgetattr(slave)
+        self.proc = subprocess.Popen(
+            [self.node, 'scripts/provision-device.mjs', '--only=codex', '--wifi'],
+            cwd=self.root, env=self.env, stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+        self.addCleanup(self.proc.wait)
+        self.addCleanup(self.proc.kill)
+        output = b''
+        while b'Wi-Fi SSID: ' not in output:
+            self.assertTrue(select.select([terminal], [], [], 3)[0])
+            output += os.read(terminal, 4096)
+        os.write(terminal, b'Network\r' + keys)
+        # Drain the terminal while Node restores its original terminal mode.
+        while b'\n' not in output.partition(b'Wi-Fi password: ')[2]:
+            self.assertTrue(select.select([terminal], [], [], 3)[0], output)
+            output += os.read(terminal, 4096)
+        if success:
+            self.identify(self.receive()['nonce'])
+            frame = self.receive()
+            self.assertEqual(frame['ssid'], 'Network')
+            self.assertEqual(frame['pass'], keys[:-1].decode())
+            os.write(self.master, b'OK provisioned\r\n')
+        _, err = self.proc.communicate(timeout=3)
+        while select.select([terminal], [], [], 0)[0]:
+            output += os.read(terminal, 4096)
+        self.assertIn(b'Wi-Fi password: ', output)
+        self.assertNotIn(b'test-secret', output + err)
+        self.assertEqual(self.proc.returncode, 0 if success else 1, err)
+        self.assertEqual(termios.tcgetattr(slave), before)
+        self.assertFalse(select.select([self.master], [], [], 0)[0])
+
+    def test_wifi_hidden_password(self):
+        self.wifi_prompt(b' test-secret \r', True)
+
+    def test_wifi_open_network(self):
+        self.wifi_prompt(b'\r', True)
+
+    def test_wifi_cancel(self):
+        self.wifi_prompt(b'test-secret\x03', False)
 
     def test_stale_nonce_and_echo(self):
         nonce = self.probe()

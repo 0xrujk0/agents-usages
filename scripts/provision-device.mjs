@@ -16,7 +16,9 @@ import {readFileSync, writeFileSync, existsSync, mkdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {homedir} from 'node:os';
 import {resolve, join} from 'node:path';
-import {createInterface} from 'node:readline/promises';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
+import {Writable} from 'node:stream';
 import {createHash} from 'node:crypto';
 import {isProvider, readOptions, usageError} from './cli.mjs';
 import {findPort, provisionPort} from './serial.mjs';
@@ -93,14 +95,40 @@ if (codex) {
   if (separate) message.codex_refresh = codex.refresh_token;
 }
 
-if (wifi) {
-  const rl = createInterface({input: process.stdin, output: process.stdout});
-  message.ssid = (await rl.question('Wi-Fi SSID: ')).trim();
-  // Password is echoed by readline; run in a private terminal.
-  message.pass = await rl.question('Wi-Fi password: ');
-  rl.close();
-  if (!message.ssid) fail('SSID required.');
+async function readWifi() {
+  let ssid, pass;
+  // Keep readline's terminal editing, but suppress its output from the first
+  // password character, even when both lines arrive in a single paste.
+  const output = new Writable({
+    write(chunk, encoding, done) {
+      if (ssid === undefined) process.stdout.write(chunk);
+      done();
+    },
+  });
+  const rl = createInterface({input: process.stdin, output, terminal: !!process.stdin.isTTY, historySize: 0});
+  rl.on('SIGINT', () => rl.close());
+  rl.on('line', line => {
+    if (ssid === undefined) {
+      ssid = line.trim();
+      if (!ssid) return rl.close();
+      process.stdout.write('Wi-Fi password: ');
+    } else {
+      pass = line;
+      rl.close();
+    }
+  });
+  process.stdout.write('Wi-Fi SSID: ');
+  try {
+    await once(rl, 'close');
+  } finally {
+    rl.close();
+    console.log();
+  }
+  if (ssid === '') fail('SSID required.');
+  if (pass === undefined) fail('Wi-Fi setup cancelled.');
+  return {ssid, pass};
 }
+if (wifi) Object.assign(message, await readWifi());
 if (Object.keys(message).length === 1) fail('Nothing to send.');
 
 // Remember a digest of what the device last acknowledged (the digest is not reversible

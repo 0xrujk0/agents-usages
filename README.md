@@ -48,6 +48,7 @@ own OAuth tokens. No server and no always-on computer is needed.
    DEVICE_PORT=<port> npm run provision:device -- --separate --wifi
    ```
 
+   The password prompt hides input. Press Enter for an open network or Ctrl+C to cancel.
    Update the firmware before using this version of the script. It checks for a fresh reply
    from the firmware before sending credentials, even with an explicit port or `--force`.
    Connect only the intended board on first use. After a successful transfer the script saves
