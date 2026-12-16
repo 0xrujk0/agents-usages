@@ -101,6 +101,8 @@ notes, verified/unverified behaviour and known quirks.
 ## Project layout
 
 - `firmware/src/main.cpp`: main firmware. `firmware/src/provisioning.h`: credential storage.
+  `firmware/src/timing.h`: UTC conversion and retry intervals.
+  `firmware/src/quotas.h`: validation of Codex and Claude usage responses.
   `firmware/src/fonts/`: generated fonts (DejaVu
   Sans with diacritics). `firmware/src/icons.h`: Claude and OpenAI logos (Simple Icons, CC0).
 - `firmware/scripts/ca_bundle.py`: builds the CA bundle (`firmware/generated/` is git-ignored).
@@ -114,8 +116,11 @@ After building the firmware, run these checks on macOS or Linux without a board.
 
 ```sh
 python3 tests/test_provision_usb.py
-c++ -std=c++17 -I firmware/.pio/libdeps/lilygo-t5-s3/ArduinoJson/src tests/test_provisioning.cpp -o firmware/.pio/test-provisioning
-firmware/.pio/test-provisioning
+for test in provisioning timing quotas; do
+  c++ -std=c++17 -I firmware/.pio/libdeps/lilygo-t5-s3/ArduinoJson/src \
+    "tests/test_$test.cpp" -o "firmware/.pio/test-$test" || exit 1
+  "firmware/.pio/test-$test" || exit 1
+done
 ```
 
 ## License

@@ -31,6 +31,10 @@ if (!result) { console.error('No answer from device.'); process.exit(1); }
 const when = t => t ? `${new Date(t * 1000).toLocaleString('sk-SK')} (${((t - result.now) / 3600).toFixed(1)} h)` : '-';
 console.log(`\nWi-Fi: ${result.online ? 'ok' : 'NIE'}, hodiny: ${result.clock_ok ? 'ok' : 'NIE'}`);
 const c = result.codex;
+if (c?.retry_after_s) {
+  console.error(`Codex rate limited. Wait at least ${c.retry_after_s} s before retrying.`);
+  process.exitCode = 1;
+}
 if (c && c.http === undefined) {
   console.error(`Codex usage skipped. Refresh: ${c.refresh_result ?? 'no access token'} (HTTP ${c.refresh_http || '-'}).`);
   process.exitCode = 1;

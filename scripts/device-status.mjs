@@ -34,7 +34,9 @@ const inn = t => { if (!t) return 'unknown'; const s = t - (status.now || Date.n
 const clock = t => t ? new Date(t * 1000).toLocaleString('sk-SK') : '-';
 
 console.log(`\nClock: ${status.clock_ok ? clock(status.now) : 'not synced'}`);
-console.log(`Last cycle: ${ago(status.last_cycle)}, next in ${Math.round(status.last_wait_s / 60)} min, Wi-Fi RSSI ${status.last_rssi || 'offline'}`);
+const lastCycle = status.last_cycle ? ago(status.last_cycle) : status.last_wait_s ? 'time unknown' : 'never';
+const sleep = status.last_wait_s ? `, sleep interval ${Math.round(status.last_wait_s / 60)} min` : '';
+console.log(`Last cycle: ${lastCycle}${sleep}, Wi-Fi RSSI ${status.last_rssi || 'offline'}`);
 if (status.nvs_total) console.log(`NVS: ${status.nvs_used}/${status.nvs_total} entries`);
 console.log(`Battery: ${status.battery_mv >= 2500 ? status.battery_mv + ' mV' : 'not connected (USB)'}${status.charging ? ', charging' : ''}, free heap ${Math.round(status.free_heap / 1024)} kB`);
 for (const [name, p] of Object.entries(status.providers)) {

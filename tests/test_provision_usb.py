@@ -100,6 +100,35 @@ class ProvisionUSB(unittest.TestCase):
                 out, err = self.proc.communicate(timeout=3)
                 self.assertEqual(self.proc.returncode, 0, out + err)
 
+    def test_offline_status_without_clock(self):
+        self.start('device-status', ())
+        self.assertEqual(self.receive(), {'cmd': 'status'})
+        payload = {'clock_ok': False, 'now': 0, 'last_cycle': 0, 'last_wait_s': 600,
+                   'last_rssi': 0, 'free_heap': 65536, 'battery_mv': 3700, 'providers': {}}
+        os.write(self.master, f'STATUS {json.dumps(payload)}\r\n'.encode())
+        out, err = self.proc.communicate(timeout=3)
+        self.assertEqual(self.proc.returncode, 0, err)
+        self.assertIn('Last cycle: time unknown', out)
+        self.assertIn('sleep interval 10 min', out)
+        self.assertIn('offline', out)
+
+    def test_rate_limit_diagnostics(self):
+        limited = {'http': 429, 'result': 'rate_limited', 'retry_after_s': 3600}
+        cases = [
+            ('device-refresh-test', 'REFRESH', {'providers': {'codex': limited}}),
+            ('device-diag', 'DIAG', {'codex': {'refresh_http': 429, 'refresh_result': 'rate_limited',
+                                               'retry_after_s': 3600}}),
+        ]
+        for script, prefix, payload in cases:
+            with self.subTest(script=script):
+                self.start(script, ())
+                self.receive()
+                os.write(self.master, f'{prefix} {json.dumps(payload)}\r\n'.encode())
+                out, err = self.proc.communicate(timeout=3)
+                self.assertEqual(self.proc.returncode, 1, out + err)
+                self.assertIn('3600 s', out + err)
+                self.assertNotIn('undefined', out + err)
+
     def test_confirmed_transfer(self):
         nonce = self.probe()
         os.write(self.master, b'OK provisioned\r\n')  # stale ACK
