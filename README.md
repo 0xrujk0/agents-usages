@@ -14,7 +14,7 @@ own OAuth tokens. No server and no always-on computer is needed.
 - Node.js >= 22 and [PlatformIO](https://platformio.org/) (`pio`)
 - Firmware build and flash: macOS, Linux and Windows (anything PlatformIO supports).
 - Provisioning and diagnostic scripts (`scripts/`): macOS (tested) and Linux (should work, untested;
-  needs `stty`, `cat` and access to the serial port, e.g. membership of the `dialout` group).
+  needs `stty` and access to the serial port, e.g. membership of the `dialout` group).
   Windows is not supported by the scripts; use WSL with the board attached via `usbipd`.
 - Port names: `/dev/cu.usbmodemXXXX` on macOS, `/dev/ttyACM0` on Linux (`COM3` on Windows for flashing).
   Without `DEVICE_PORT`, `provision:device` picks the only matching port; set it explicitly if
@@ -96,7 +96,10 @@ DEVICE_PORT=... npm run device:refresh-test -- codex  # refresh only Codex (or u
 DEVICE_PORT=... npm run device:diag            # usage HTTP status and token claims
 ```
 
-None of these print tokens or the Wi-Fi password. See [HANDOFF.md](HANDOFF.md) for the design
+Both `device:diag` and `device:refresh-test` can rotate refresh tokens. Each sends its command
+once. If the reply is lost, check `device:status` before retrying. Failed requests return
+a nonzero exit code. None of these commands print tokens or the Wi-Fi password.
+See [HANDOFF.md](HANDOFF.md) for the design
 notes, verified/unverified behaviour and known quirks.
 
 ## Project layout

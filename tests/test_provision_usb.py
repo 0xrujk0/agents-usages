@@ -97,9 +97,35 @@ class ProvisionUSB(unittest.TestCase):
             with self.subTest(provider=provider):
                 self.start('device-refresh-test', args)
                 self.assertEqual(self.receive(), {'cmd': 'refresh-test', 'provider': provider})
-                os.write(self.master, b'REFRESH {"providers":{}}\r\n')
+                names = ('codex', 'claude') if provider == 'both' else (provider,)
+                reply = {'providers': {name: {'result': 'ok'} for name in names}}
+                os.write(self.master, f'REFRESH {json.dumps(reply)}\r\n'.encode())
                 out, err = self.proc.communicate(timeout=3)
                 self.assertEqual(self.proc.returncode, 0, out + err)
+
+    def test_bad_reply_does_not_repeat_refresh_or_leak_data(self):
+        self.start('device-refresh-test', ('codex',))
+        self.assertEqual(self.receive()['cmd'], 'refresh-test')
+        os.write(self.master, b'REFRESH {test-refresh}\n')
+        self.assertIn('Invalid USB response', self.finish())
+
+    def test_diagnostics_bound_incomplete_lines(self):
+        self.start('device-diag', ())
+        self.assertEqual(self.receive()['cmd'], 'diag')
+        os.write(self.master, b'DIAG ' + b'x' * 8192)
+        self.assertIn('Unexpected USB response', self.finish())
+
+    def test_diagnostics_report_failure_without_server_body(self):
+        self.start('device-diag', ())
+        self.receive()
+        os.write(self.master, b'DIAG {"codex":{"http":401,"error":"test-refresh"}}\n')
+        self.finish()
+
+    def test_refresh_rejection_is_a_failure(self):
+        self.start('device-refresh-test', ('codex',))
+        self.receive()
+        os.write(self.master, b'REFRESH {"providers":{"codex":{"result":"rejected"}}}\n')
+        self.finish()
 
     def test_offline_status_without_clock(self):
         self.start('device-status', ())

@@ -327,6 +327,15 @@ static bool prepareClaudeToken(Provider &p, String &token, bool haveRef) {
   return true;
 }
 
+static int requestCodexUsage(Provider &p, const String &token, const String &account, String &body) {
+  return httpGet("https://chatgpt.com/backend-api/wham/usage",
+                 {{"Authorization", "Bearer " + token}, {"ChatGPT-Account-Id", account},
+                  {"Accept", "application/json"},
+                  {"User-Agent", "codex_cli_rs/0.167.1 (agents-usages/0.1)"},
+                  {"OpenAI-Beta", "codex-1"}, {"originator", "codex_cli_rs"}},
+                 body, p.retry);
+}
+
 static bool fetchCodex(Provider &p) {
   String account = nvsGet("cx_acc"), token;
   bool haveRef = nvsGet("cx_ref").length();
@@ -340,12 +349,7 @@ static bool fetchCodex(Provider &p) {
     if (prefs.getUInt("cx_bad", 0) == fnv(token)) { setStatus(p, "reauth_required"); return false; }
   }
   String body;
-  int code = httpGet("https://chatgpt.com/backend-api/wham/usage",
-                     {{"Authorization", "Bearer " + token}, {"ChatGPT-Account-Id", account},
-                      {"Accept", "application/json"},
-                      {"User-Agent", "codex_cli_rs/0.167.1 (agents-usages/0.1)"},
-                      {"OpenAI-Beta", "codex-1"}, {"originator", "codex_cli_rs"}},
-                     body, p.retry);
+  int code = requestCodexUsage(p, token, account, body);
   if (code < 200 || code >= 300) {
     codeToStatus(p, code);
     if (code == 401 && !haveRef) prefs.putUInt("cx_bad", fnv(token));
@@ -742,8 +746,7 @@ static void refreshTest(const String &which) {
   Serial.println();
 }
 
-// Reports what the services answer to the stored credentials: HTTP code, the server's error text (4xx only,
-// never the body of a successful response) and non-secret JWT claims. No tokens are printed.
+// Only report selected claims. Server error bodies can echo request data.
 static void jwtClaimsInto(const String &jwt, JsonObject out) {
   int a = jwt.indexOf('.'), b = jwt.indexOf('.', a + 1);
   if (a < 0 || b < 0) return;
@@ -789,12 +792,7 @@ static void diagTest() {
     if (tok.length()) {
       jwtClaimsInto(tok, o["claims"].to<JsonObject>());
       String body;
-      int code = httpGet("https://chatgpt.com/backend-api/wham/usage",
-                         {{"Authorization", "Bearer " + tok}, {"ChatGPT-Account-Id", acc}, {"Accept", "application/json"},
-                          {"User-Agent", "codex_cli_rs/0.167.1 (agents-usages/0.1)"},
-                          {"OpenAI-Beta", "codex-1"}, {"originator", "codex_cli_rs"}}, body, codex.retry);
-      o["http"] = code;
-      if (code >= 400) o["error"] = body.substring(0, 200);
+      o["http"] = requestCodexUsage(codex, tok, acc, body);
     }
     if (codex.retry.limited) o["retry_after_s"] = codex.retry.seconds;
     o["account_id_len"] = acc.length();

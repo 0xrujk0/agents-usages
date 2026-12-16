@@ -21,7 +21,7 @@ import {createInterface} from 'node:readline';
 import {Writable} from 'node:stream';
 import {createHash} from 'node:crypto';
 import {isProvider, readOptions, usageError} from './cli.mjs';
-import {findPort, provisionPort} from './serial.mjs';
+import {findPort, provisionPort, waitForPort} from './serial.mjs';
 
 function fail(message) { console.error(message); process.exit(1); }
 
@@ -141,14 +141,12 @@ if (ifChanged && existsSync(stateFile) && readFileSync(stateFile, 'utf8') === di
   process.exit(0);
 }
 
-const port = findPort();
 const deviceFile = join(stateDir, 'device-id');
-// The USB port vanishes in deep sleep. Only wait before opening it.
-console.log(`Waiting for ${port} (up to 11 min; press RST on the board to speed this up)...`);
-const deadline = Date.now() + 11 * 60 * 1000;
-while (!existsSync(port)) {
-  if (Date.now() >= deadline) fail('USB port did not appear. Check the cable and port.');
-  await new Promise(r => setTimeout(r, 200));
+let port;
+try {
+  port = await waitForPort(findPort());
+} catch (error) {
+  fail(error.message);
 }
 let expectedId = null;
 try {
