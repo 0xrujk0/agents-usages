@@ -1,0 +1,19 @@
+{
+  "name": "agents-usages",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "provision:device": "node scripts/provision-device.mjs",
+    "provision:install": "node scripts/install-launchd.mjs",
+    "provision:uninstall": "node scripts/install-launchd.mjs --uninstall",
+    "firmware:build": "PLATFORMIO_CORE_DIR=$PWD/.pio-core pio run -d firmware",
+    "firmware:flash": "PLATFORMIO_CORE_DIR=$PWD/.pio-core pio run -d firmware -t upload",
+    "device:status": "node scripts/device-status.mjs",
+    "device:refresh-test": "node scripts/device-refresh-test.mjs",
+    "device:diag": "node scripts/device-diag.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
