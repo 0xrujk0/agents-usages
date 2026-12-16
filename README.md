@@ -236,4 +236,4 @@ npm test
 
 </details>
 
-[Hardware notes and verification history](HANDOFF.md) · [MIT license](LICENSE)
+[Firmware notes and open hardware checks](HANDOFF.md) · [MIT license](LICENSE)
