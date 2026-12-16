@@ -4,6 +4,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
+    "test": "sh tests/run.sh",
     "provision:device": "node scripts/provision-device.mjs",
     "provision:install": "node scripts/install-launchd.mjs",
     "provision:uninstall": "node scripts/install-launchd.mjs --uninstall",

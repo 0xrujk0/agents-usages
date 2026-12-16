@@ -122,15 +122,12 @@ The display text is in English.
 
 ## Local tests
 
-After building the firmware, run these checks on macOS or Linux without a board.
+After building the firmware, run the checks on macOS or Linux without a board.
+They use Python 3, Node.js, a C++17 compiler and the ArduinoJson headers from PlatformIO.
+USB and launchd tests use temporary files and simulated devices.
 
 ```sh
-python3 tests/test_provision_usb.py
-for test in provisioning timing quotas http_body jwt; do
-  c++ -std=c++17 -I firmware/.pio/libdeps/lilygo-t5-s3/ArduinoJson/src \
-    "tests/test_$test.cpp" -o "firmware/.pio/test-$test" || exit 1
-  "firmware/.pio/test-$test" || exit 1
-done
+npm test
 ```
 
 ## License
