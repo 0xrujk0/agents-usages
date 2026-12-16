@@ -2,9 +2,11 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import select
 import shutil
 import subprocess
+import sys
 import tempfile
 import termios
 import unittest
@@ -102,6 +104,43 @@ class ProvisionUSB(unittest.TestCase):
                 os.write(self.master, f'REFRESH {json.dumps(reply)}\r\n'.encode())
                 out, err = self.proc.communicate(timeout=3)
                 self.assertEqual(self.proc.returncode, 0, out + err)
+
+    def test_launchd_in_temporary_home(self):
+        executable = self.root / 'launchctl'
+        executable.write_text('#!/bin/sh\necho "$1" >> calls\n'
+                              'if [ "$1" = bootout ]; then exit "${STOP_STATUS:-0}"; fi\n')
+        executable.chmod(0o700)
+        env = dict(self.env, PATH=str(self.root))
+
+        def run(*args):
+            return subprocess.run([self.node, 'scripts/install-launchd.mjs', *args],
+                                  cwd=self.root, env=env, text=True, capture_output=True, timeout=3)
+
+        result = run()
+        calls = self.root / 'calls'
+        if sys.platform != 'darwin':
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('macOS', result.stderr)
+            self.assertFalse(calls.exists())
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plist = self.root / 'Library/LaunchAgents/com.agents-usages.provision.plist'
+        job = plistlib.loads(plist.read_bytes())
+        self.assertEqual(job['EnvironmentVariables']['DEVICE_PORT'], self.env['DEVICE_PORT'])
+        self.assertEqual(job['ProgramArguments'][-1], '--if-changed')
+        self.assertEqual(calls.read_text().splitlines(), ['print', 'bootout', 'bootstrap'])
+        env['STOP_STATUS'] = '1'
+        self.assertEqual(run('--uninstall').returncode, 1)
+        self.assertTrue(plist.exists())
+        env['STOP_STATUS'] = '0'
+        self.assertEqual(run('--uninstall').returncode, 0)
+        self.assertFalse(plist.exists())
+
+    def test_missing_requested_login_does_not_mark_wifi_as_separate(self):
+        self.env['CODEX_HOME'] = str(self.root / 'missing')
+        self.start(args=('--only=codex', '--separate', '--wifi'))
+        self.assertIn('No matching login', self.finish())
+        self.assertFalse(self.state.exists())
 
     def test_bad_reply_does_not_repeat_refresh_or_leak_data(self):
         self.start('device-refresh-test', ('codex',))

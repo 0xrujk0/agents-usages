@@ -145,6 +145,7 @@ async function readWifi() {
   }
   return {ssid, pass};
 }
+if ((only || separate) && !codex && !claude) fail('No matching login available. No settings sent.');
 if (wifi) Object.assign(message, await readWifi());
 if (Object.keys(message).length === 1) fail('Nothing to send.');
 
