@@ -24,6 +24,7 @@
 #include "icons.h"
 #include "ca_bundle.h"
 #include "http_body.h"
+#include "jwt.h"
 #include "provisioning.h"
 #include "quotas.h"
 #include "timing.h"
@@ -83,9 +84,7 @@ static void saveCache(const Provider &p) {
   prefs.putString(k(p, "plan").c_str(), p.usage.plan);
 }
 
-static uint32_t jwtExp(const String &jwt);
 static void refreshTest(const String &which);
-static void jwtClaimsInto(const String &jwt, JsonObject out);
 static void diagTest();
 
 // ---------- status report (never includes tokens, refresh tokens or Wi-Fi credentials) ----------
@@ -114,7 +113,7 @@ static void printStatus() {
     o["pct_7d"] = prefs.getInt((String(p.key) + "_p7").c_str(), -1);
     o["has_access_token"] = tok.length() > 0;
     o["has_refresh_token"] = ref.length() > 0;
-    o["access_expires"] = !strcmp(p.key, "cx") ? jwtExp(tok) : prefs.getUInt("cl_exp", 0);
+    o["access_expires"] = !strcmp(p.key, "cx") ? jwt::readClaims(tok.c_str()) : prefs.getUInt("cl_exp", 0);
     o["refresh_rejected"] = ref.length() && prefs.getUInt((String(p.key) + "_rbad").c_str(), 0) == fnv(ref);
     o["access_rejected"] = tok.length() && prefs.getUInt((String(p.key) + "_bad").c_str(), 0) == fnv(tok);
   }
@@ -231,27 +230,6 @@ static bool checkRefresh(Provider &p, RefreshResult r) {
   else if (r == REFRESH_REJECTED) setStatus(p, "reauth_required");
   else setStatus(p, "network_error");
   return false;
-}
-
-static uint32_t jwtExp(const String &jwt) {
-  int a = jwt.indexOf('.'), b = jwt.indexOf('.', a + 1);
-  if (a < 0 || b < 0) return 0;
-  std::vector<uint8_t> out;
-  uint32_t acc = 0;
-  int bits = 0;
-  for (int i = a + 1; i < b; i++) {
-    char c = jwt[i];
-    int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
-          : c == '-' || c == '+' ? 62 : c == '_' || c == '/' ? 63 : -1;
-    if (v < 0) continue;
-    acc = (acc << 6) | v;
-    bits += 6;
-    if (bits >= 8) { bits -= 8; out.push_back((acc >> bits) & 0xFF); }
-  }
-  JsonDocument filter, doc;
-  filter["exp"] = true;
-  if (deserializeJson(doc, (const char *)out.data(), out.size(), DeserializationOption::Filter(filter))) return 0;
-  return doc["exp"] | 0;
 }
 
 // Persist the rotated refresh token FIRST: if power drops afterwards, the new token is already safe.
@@ -733,7 +711,7 @@ static void refreshTest(const String &which) {
     if (r == REFRESH_OK) {
       if (!isCodex) o["access_changed"] = gLastAccessChanged;
       o["refresh_changed"] = gLastRefreshChanged;
-      if (isCodex) jwtClaimsInto(ram, o["claims"].to<JsonObject>());
+      if (isCodex) jwt::readClaims(ram.c_str(), o["claims"].to<JsonObject>());
       else o["access_expires"] = prefs.getUInt("cl_exp", 0);
     }
   }
@@ -744,33 +722,6 @@ static void refreshTest(const String &which) {
   Serial.print("REFRESH ");
   serializeJson(d, Serial);
   Serial.println();
-}
-
-// Only report selected claims. Server error bodies can echo request data.
-static void jwtClaimsInto(const String &jwt, JsonObject out) {
-  int a = jwt.indexOf('.'), b = jwt.indexOf('.', a + 1);
-  if (a < 0 || b < 0) return;
-  std::vector<uint8_t> raw;
-  uint32_t acc = 0;
-  int bits = 0;
-  for (int i = a + 1; i < b; i++) {
-    char c = jwt[i];
-    int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
-          : c == '-' || c == '+' ? 62 : c == '_' || c == '/' ? 63 : -1;
-    if (v < 0) continue;
-    acc = (acc << 6) | v;
-    bits += 6;
-    if (bits >= 8) { bits -= 8; raw.push_back((acc >> bits) & 0xFF); }
-  }
-  JsonDocument filter, doc;
-  filter["iat"] = true; filter["exp"] = true; filter["scp"] = true; filter["client_id"] = true;
-  filter["https://api.openai.com/auth"]["chatgpt_plan_type"] = true;
-  if (deserializeJson(doc, (const char *)raw.data(), raw.size(), DeserializationOption::Filter(filter))) return;
-  out["iat"] = doc["iat"] | 0;
-  out["exp"] = doc["exp"] | 0;
-  out["scp"] = doc["scp"];
-  out["client_id"] = doc["client_id"];
-  out["plan_claim"] = doc["https://api.openai.com/auth"]["chatgpt_plan_type"];
 }
 
 static void diagTest() {
@@ -790,7 +741,7 @@ static void diagTest() {
       o["refresh_http"] = gLastRefreshHttp;
     } else tok = nvsGet("cx_tok");
     if (tok.length()) {
-      jwtClaimsInto(tok, o["claims"].to<JsonObject>());
+      jwt::readClaims(tok.c_str(), o["claims"].to<JsonObject>());
       String body;
       o["http"] = requestCodexUsage(codex, tok, acc, body);
     }

@@ -107,6 +107,7 @@ notes, verified/unverified behaviour and known quirks.
 - `firmware/src/main.cpp`: main firmware. `firmware/src/provisioning.h`: credential storage.
   `firmware/src/timing.h`: UTC conversion and retry intervals.
   `firmware/src/quotas.h`: validation of Codex and Claude usage responses.
+  `firmware/src/jwt.h`: selected token claims for diagnostics only.
   `firmware/src/http_body.h`: limits decoded HTTP bodies to 64 KiB for successful
   responses and 4 KiB for errors, including transfers without `Content-Length`.
   `firmware/src/fonts/`: generated fonts (DejaVu
@@ -122,7 +123,7 @@ After building the firmware, run these checks on macOS or Linux without a board.
 
 ```sh
 python3 tests/test_provision_usb.py
-for test in provisioning timing quotas http_body; do
+for test in provisioning timing quotas http_body jwt; do
   c++ -std=c++17 -I firmware/.pio/libdeps/lilygo-t5-s3/ArduinoJson/src \
     "tests/test_$test.cpp" -o "firmware/.pio/test-$test" || exit 1
   "firmware/.pio/test-$test" || exit 1
