@@ -49,6 +49,7 @@ own OAuth tokens. No server and no always-on computer is needed.
    ```
 
    The password prompt hides input. Press Enter for an open network or Ctrl+C to cancel.
+   The board accepts up to 32 bytes for the SSID and 64 bytes for the password.
    Update the firmware before using this version of the script. It checks for a fresh reply
    from the firmware before sending credentials, even with an explicit port or `--force`.
    Connect only the intended board on first use. After a successful transfer the script saves
@@ -57,6 +58,8 @@ own OAuth tokens. No server and no always-on computer is needed.
    To switch boards, move `.local/device-id` aside, create fresh logins and repeat step 3
    with `--force`. Check the port first.
 
+   In separate mode the script sends Codex's account ID and refresh token. The board gets
+   its own access token. The script rejects links to the default desktop login files.
    Do not use these two logins anywhere else afterwards; your copy becomes invalid after the
    board's first token rotation. A second `--separate` run is refused without `--force`.
    Do not install the launchd job (`provision:install`) in this mode.

@@ -25,7 +25,7 @@ struct FakePreferences {
 static bool provision(FakePreferences &store, const char *payload) {
   JsonDocument doc;
   assert(!deserializeJson(doc, payload));
-  return credentials::storeProvisioning(store, doc);
+  return !strcmp(credentials::provision(store, doc), "OK provisioned");
 }
 
 int main() {
@@ -47,6 +47,8 @@ int main() {
   assert(provision(store, codex));  // repeated desktop update
   assert(provision(store, R"({"codex_token":"large","codex_account":"account","codex_refresh":"new"})"));
   assert(store.data.at("cx_ref") == "new" && !store.isKey("cx_tok"));
+  assert(provision(store, R"({"codex_account":"account","codex_refresh":"rotated"})"));
+  assert(store.data.at("cx_ref") == "rotated" && !store.isKey("cx_tok"));
 
   store = initial;
   assert(provision(store, claude));
@@ -64,6 +66,22 @@ int main() {
   expected = initial.data;
   expected["ssid"] = "network";
   assert(store.data == expected);
+
+  for (auto payload : {
+      R"({})", R"({"pass":"orphan"})", R"({"ssid":"missing password"})",
+      R"({"ssid":"123456789012345678901234567890123","pass":""})",
+      R"({"ssid":"network","pass":123})", R"({"ssid":"network","pass":"bad\u0000suffix"})",
+      R"({"codex_account":"id"})", R"({"codex_token":"token"})",
+      R"({"codex_account":"id\r\nextra","codex_token":"token"})",
+      R"({"claude_refresh":"orphan"})", R"({"claude_token":"","claude_exp":456})",
+      R"({"ssid":"new","pass":"new","claude_token":"new","claude_exp":-1})",
+      R"({"codex_account":"new","codex_refresh":"new","claude_token":null})"}) {
+    store = initial;
+    JsonDocument doc;
+    assert(!deserializeJson(doc, payload));
+    assert(!strcmp(credentials::provision(store, doc), "ERR credentials"));
+    assert(store.data == initial.data);
+  }
 
   for (auto key : {"cx_tok", "cx_acc", "cl_tok", "cl_exp", "cx_ref", "cl_ref"}) {
     store = initial;

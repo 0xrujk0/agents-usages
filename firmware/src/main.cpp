@@ -140,10 +140,16 @@ static void handleLine(const String &line) {
   }
   if (!strcmp(cmd, "status")) { printStatus(); return; }
   if (!strcmp(cmd, "diag")) { diagTest(); return; }
-  if (!strcmp(cmd, "refresh-test")) { refreshTest(doc["provider"] | "both"); return; }
+  if (!strcmp(cmd, "refresh-test")) {
+    JsonVariantConst provider = doc["provider"];
+    if (provider.isUnbound()) refreshTest("both");
+    else if (provider == "codex" || provider == "claude" || provider == "both") refreshTest(provider.as<const char *>());
+    else Serial.println("ERR provider");
+    return;
+  }
   if (!strcmp(cmd, "clear")) { Serial.println(prefs.clear() ? "OK cleared" : "ERR storage"); return; }
   if (!strcmp(cmd, "provision")) {
-    Serial.println(credentials::storeProvisioning(prefs, doc) ? "OK provisioned" : "ERR storage");
+    Serial.println(credentials::provision(prefs, doc));
     return;
   }
   Serial.println("ERR cmd");
@@ -151,16 +157,20 @@ static void handleLine(const String &line) {
 
 static void provisioningWindow() {
   String line;
+  bool invalid = false;
   uint32_t start = millis();
   while (millis() - start < PROVISION_WINDOW_MS) {
     while (Serial.available()) {
       char c = (char)Serial.read();
       if (c == '\n') {
-        if (line.length()) handleLine(line);
-        line = "";
+        if (invalid) Serial.println("ERR line");
+        else if (line.length()) handleLine(line);
+        line.clear();
+        invalid = false;
         start = millis();  // keep the window open while a host is talking
-      } else if (c != '\r' && line.length() < MAX_LINE) {
-        line += c;
+      } else if (c != '\r' && !invalid) {
+        // Discard the whole frame through its newline, including any valid JSON prefix.
+        invalid = !c || line.length() >= MAX_LINE || !line.concat(c);
       }
     }
     delay(5);

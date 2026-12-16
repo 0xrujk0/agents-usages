@@ -12,7 +12,7 @@
 //   DEVICE_PORT=<port> npm run provision:device
 //   npm run provision:device -- --if-changed  # for launchd: send only when a token changed
 import {spawnSync} from 'node:child_process';
-import {readFileSync, writeFileSync, existsSync, mkdirSync} from 'node:fs';
+import {readFileSync, writeFileSync, existsSync, mkdirSync, statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {homedir} from 'node:os';
 import {resolve, join} from 'node:path';
@@ -51,7 +51,7 @@ function claudeToken() {
 function codexTokens() {
   try {
     const t = JSON.parse(readFileSync(join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json'), 'utf8')).tokens;
-    if (t?.access_token && t?.account_id && (!separate || t?.refresh_token)) return t;
+    if (t?.account_id && (separate ? t.refresh_token : t.access_token)) return t;
   } catch {}
   console.warn('Codex login unavailable. Skipping Codex.');
   return null;
@@ -68,12 +68,25 @@ const {separate, force, only, wifi, 'if-changed': ifChanged} = readOptions(usage
 if (only !== undefined && !isProvider(only)) usageError(usage);
 if (force && !separate) usageError(usage);
 
+// A directory alias or a linked credentials file can still point at the main login.
+function sameFile(a, b) {
+  if (resolve(a) === resolve(b)) return true;
+  const left = statSync(a, {throwIfNoEntry: false, bigint: true});
+  const right = statSync(b, {throwIfNoEntry: false, bigint: true});
+  return left && right && left.dev === right.dev && left.ino === right.ino;
+}
+
 if (separate) {
   process.env.CLAUDE_CONFIG_DIR ||= join(homedir(), '.claude-lilygo');
   process.env.CODEX_HOME ||= join(homedir(), '.codex-lilygo');
-  const shared = [[process.env.CLAUDE_CONFIG_DIR, '.claude'], [process.env.CODEX_HOME, '.codex']]
-    .filter(([dir, name]) => resolve(dir) === join(homedir(), name));
-  if (shared.length) fail('--separate must not use your main login directories (they would be rotated away).');
+  for (const [provider, dir, file] of [['claude', process.env.CLAUDE_CONFIG_DIR, '.credentials.json'],
+                                      ['codex', process.env.CODEX_HOME, 'auth.json']]) {
+    if (only && provider !== only) continue;
+    const main = join(homedir(), '.' + provider);
+    if (sameFile(dir, main) || sameFile(join(dir, file), join(main, file))) {
+      fail('--separate must not use your main login directories (they would be rotated away).');
+    }
+  }
 }
 const separateMarker = fileURLToPath(new URL('../.local/separate-pushed', import.meta.url));
 if (separate && existsSync(separateMarker) && !force)
@@ -91,8 +104,9 @@ if (claude) {
 }
 const codex = only === 'claude' ? null : codexTokens();
 if (codex) {
-  message.codex_token = codex.access_token; message.codex_account = codex.account_id;
+  message.codex_account = codex.account_id;
   if (separate) message.codex_refresh = codex.refresh_token;
+  else message.codex_token = codex.access_token;
 }
 
 async function readWifi() {
@@ -126,6 +140,9 @@ async function readWifi() {
   }
   if (ssid === '') fail('SSID required.');
   if (pass === undefined) fail('Wi-Fi setup cancelled.');
+  if (Buffer.byteLength(ssid) > 32 || Buffer.byteLength(pass) > 64) {
+    fail('Wi-Fi SSID exceeds 32 bytes or password exceeds 64 bytes.');
+  }
   return {ssid, pass};
 }
 if (wifi) Object.assign(message, await readWifi());

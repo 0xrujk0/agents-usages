@@ -23,7 +23,7 @@ class ProvisionUSB(unittest.TestCase):
         self.master, self.slave = os.openpty()
         self.addCleanup(os.close, self.slave)
         self.addCleanup(self.disconnect)
-        self.env = dict(os.environ, DEVICE_PORT=os.ttyname(self.slave), CODEX_HOME=str(self.root),
+        self.env = dict(os.environ, HOME=str(self.root), DEVICE_PORT=os.ttyname(self.slave), CODEX_HOME=str(self.root),
                         CLAUDE_CONFIG_DIR=str(self.root))
         self.node = subprocess.check_output(['node', '-p', 'process.execPath'], text=True).strip()
 
@@ -160,10 +160,27 @@ class ProvisionUSB(unittest.TestCase):
         nonce = self.probe()
         os.write(self.master, b'OK provisioned\r\n')  # stale ACK
         self.identify(nonce)
-        self.assertEqual(self.receive()['codex_refresh'], 'test-refresh')
+        self.assertEqual(self.receive(), {'cmd': 'provision', 'codex_account': 'test-id',
+                                          'codex_refresh': 'test-refresh'})
         os.write(self.master, b'OK provisioned\r\n')
         self.finish(True)
         self.assertEqual((self.state / 'device-id').read_text().strip(), '123456abcdef')
+
+    def test_separate_rejects_aliases_of_main_login(self):
+        main = self.root / '.codex'
+        main.mkdir()
+        (main / 'auth.json').write_text((self.root / 'auth.json').read_text())
+        alias = self.root / 'alias'
+        alias.symlink_to(main, target_is_directory=True)
+        linked = self.root / 'linked'
+        linked.mkdir()
+        (linked / 'auth.json').symlink_to(main / 'auth.json')
+        for directory in (main, alias, linked):
+            with self.subTest(directory=directory):
+                self.env['CODEX_HOME'] = str(directory)
+                self.start()
+                self.assertIn('main login', self.finish())
+                self.assertFalse(select.select([self.master], [], [], 0)[0])
 
     def wifi_prompt(self, keys, success):
         terminal, slave = os.openpty()
@@ -187,6 +204,8 @@ class ProvisionUSB(unittest.TestCase):
         if success:
             self.identify(self.receive()['nonce'])
             frame = self.receive()
+            self.assertEqual(frame['codex_token'], 'test-access')
+            self.assertNotIn('codex_refresh', frame)
             self.assertEqual(frame['ssid'], 'Network')
             self.assertEqual(frame['pass'], keys[:-1].decode())
             os.write(self.master, b'OK provisioned\r\n')

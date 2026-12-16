@@ -70,6 +70,7 @@ async function waitForReply(fd, pattern, {probe, timeout = 5000, maxLine = 1024}
       const match = line.match(pattern);
       if (match) return match;
       if (line === 'ERR cmd') throw new Error('Unknown device or outdated firmware. Check the port and firmware version.');
+      if (line === 'ERR credentials') throw new Error('Invalid credentials. No settings were changed.');
       if (line === 'ERR storage') throw new Error('Device storage error. Some settings may have been saved. Check NVS with npm run device:status before retrying.');
       if (line.startsWith('ERR ')) throw new Error('Device rejected the command.');
     }
