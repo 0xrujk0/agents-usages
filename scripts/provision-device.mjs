@@ -19,7 +19,7 @@ import {resolve, join} from 'node:path';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {Writable} from 'node:stream';
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes, scryptSync, timingSafeEqual} from 'node:crypto';
 import {isProvider, readOptions, usageError} from './cli.mjs';
 import {findPort, provisionPort, waitForPort} from './serial.mjs';
 
@@ -149,12 +149,18 @@ if ((only || separate) && !codex && !claude) fail('No matching login available. 
 if (wifi) Object.assign(message, await readWifi());
 if (Object.keys(message).length === 1) fail('Nothing to send.');
 
-// Remember a digest of what the device last acknowledged (the digest is not reversible
-// into a token) so scheduled runs stay silent while Claude/Codex keep the same tokens.
+// The acknowledged payload can include a Wi-Fi password. Only compare versioned
+// scrypt records. Replace legacy or malformed state after the next device ACK.
 const stateDir = fileURLToPath(new URL('../.local/', import.meta.url));
 const stateFile = stateDir + 'pushed-digest';
-const digest = createHash('sha256').update(JSON.stringify(message)).digest('hex');
-if (ifChanged && existsSync(stateFile) && readFileSync(stateFile, 'utf8') === digest) {
+const previous = ifChanged && existsSync(stateFile)
+  ? /^scrypt-v1:([a-f0-9]{32}):([a-f0-9]{64})$/.exec(readFileSync(stateFile, 'utf8'))
+  : null;
+const salt = previous ? Buffer.from(previous[1], 'hex') : randomBytes(16);
+const digest = scryptSync(JSON.stringify(message), salt, 32, {
+  N: 2 ** 17, r: 8, p: 1, maxmem: 192 * 1024 * 1024,
+});
+if (previous && timingSafeEqual(digest, Buffer.from(previous[2], 'hex'))) {
   console.log('Tokens unchanged since last push; nothing to do.');
   process.exit(0);
 }
@@ -180,7 +186,7 @@ try {
 }
 mkdirSync(stateDir, {recursive: true, mode: 0o700});
 if (expectedId === null) writeFileSync(deviceFile, deviceId + '\n', {mode: 0o600, flag: 'wx'});
-writeFileSync(stateFile, digest, {mode: 0o600});
+writeFileSync(stateFile, `scrypt-v1:${salt.toString('hex')}:${digest.toString('hex')}`, {mode: 0o600});
 if (separate) writeFileSync(separateMarker, new Date().toISOString() + '\n', {mode: 0o600});
 console.log('Device provisioned:', Object.keys(message).filter(k => k !== 'cmd' && k !== 'pass' && !/token|refresh/.test(k)).join(', ') + (separate ? ' [own login incl. refresh tokens]' : '') +
   (message.pass !== undefined ? ', pass' : ''));

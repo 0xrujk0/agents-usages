@@ -259,6 +259,39 @@ class ProvisionUSB(unittest.TestCase):
 
     def test_wifi_hidden_password(self):
         self.wifi_prompt(b' test-secret \r', True)
+        record = self.state / 'pushed-digest'
+        first = record.read_text()
+        self.assertRegex(first, r'^scrypt-v1:[0-9a-f]{32}:[0-9a-f]{64}$')
+        self.wifi_prompt(b' test-secret \r', True)
+        self.assertNotEqual(first.split(':')[1], record.read_text().split(':')[1])
+
+    def test_if_changed_migrates_after_ack_and_detects_token_changes(self):
+        self.state.mkdir()
+        record = self.state / 'pushed-digest'
+        legacy = 'a' * 64
+        record.write_text(legacy)
+        args = ('--only=codex', '--if-changed')
+
+        def send(token, previous):
+            self.start(args=args)
+            self.identify(self.receive()['nonce'])
+            self.assertEqual(self.receive()['codex_token'], token)
+            self.assertEqual(record.read_text(), previous)
+            os.write(self.master, b'OK provisioned\r\n')
+            _, err = self.proc.communicate(timeout=5)
+            self.assertEqual(self.proc.returncode, 0, err)
+            self.assertNotEqual(record.read_text(), previous)
+
+        send('test-access', legacy)
+        saved = record.read_text()
+        self.start(args=args)
+        out, err = self.proc.communicate(timeout=5)
+        self.assertEqual(self.proc.returncode, 0, err)
+        self.assertIn('Tokens unchanged', out)
+        self.assertFalse(select.select([self.master], [], [], 0)[0])
+        auth = self.root / 'auth.json'
+        auth.write_text(auth.read_text().replace('test-access', 'updated-access'))
+        send('updated-access', saved)
 
     def test_wifi_open_network(self):
         self.wifi_prompt(b'\r', True)
